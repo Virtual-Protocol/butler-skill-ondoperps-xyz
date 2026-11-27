@@ -1,0 +1,10 @@
+# Hub tooling, downloaded for local checks - never committed.
+validate.py
+replay.py
+stub_bevo.py
+fixtures/
+.venv/
+__pycache__/
+
+# The dev vault of tests/dev-signer.mjs.
+tests/.vault.json

@@ -1,0 +1,120 @@
+"""Test stand-ins for what the helper reaches outside itself: signing with a wallet key held
+in the test, `LocalVault` (session.mjs, answered from memory) and `FakeButler` (Butler's own
+commands: which wallet signs, a card's outcome, a duty's wallet signing at once).
+
+Never published (the hub ships SKILL.md, references/ and scripts/). To run the helper by hand
+with no Butler, point it at dev-signer.mjs instead (see its header).
+"""
+import hashlib
+import hmac
+import importlib.util
+import json
+import pathlib
+
+HERE = pathlib.Path(__file__).resolve().parent
+_spec = importlib.util.spec_from_file_location("ondo", HERE.parent / "scripts" / "ondo.py")
+ondo = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(ondo)
+
+
+def address_of(private_key: int) -> str:
+    return ondo._address_of_point(ondo._mul(private_key, ondo._G))
+
+
+def _rfc6979_k(private_key: int, digest: bytes) -> int:
+    x = private_key.to_bytes(32, "big")
+    h = (int.from_bytes(digest, "big") % ondo._N).to_bytes(32, "big")
+    v, k = b"\x01" * 32, b"\x00" * 32
+    k = hmac.new(k, v + b"\x00" + x + h, hashlib.sha256).digest()
+    v = hmac.new(k, v, hashlib.sha256).digest()
+    k = hmac.new(k, v + b"\x01" + x + h, hashlib.sha256).digest()
+    v = hmac.new(k, v, hashlib.sha256).digest()
+    while True:
+        v = hmac.new(k, v, hashlib.sha256).digest()
+        cand = int.from_bytes(v, "big")
+        if 1 <= cand < ondo._N:
+            return cand
+        k = hmac.new(k, v + b"\x00", hashlib.sha256).digest()
+        v = hmac.new(k, v, hashlib.sha256).digest()
+
+
+def sign_digest(private_key: int, digest: bytes) -> str:
+    z = int.from_bytes(digest, "big")
+    k = _rfc6979_k(private_key, digest)
+    point = ondo._mul(k, ondo._G)
+    r = point[0] % ondo._N
+    s = pow(k, -1, ondo._N) * (z + r * private_key) % ondo._N
+    parity = point[1] & 1
+    if s > ondo._N // 2:
+        s, parity = ondo._N - s, parity ^ 1
+    return "0x%064x%064x%02x" % (r, s, 27 + parity)
+
+
+class LocalVault:
+    """session.mjs's two commands, answered from memory, one session per wallet and environment."""
+
+    def __init__(self):
+        self.items = {}
+        self.reads = 0
+
+    def __call__(self, cmd, owner, *args, send=None):
+        session = self.items.setdefault(owner, {}).setdefault("session_sandbox" if "sandbox" in args else "session", {})
+        if cmd == "read":
+            self.reads += 1
+            return {"ok": True, "session": json.loads(json.dumps(session))}
+        if cmd == "set":
+            for name, value in json.loads(send).items():
+                if value is None:
+                    session.pop(name, None)
+                else:
+                    session[name] = value
+            return {"ok": True}
+        raise AssertionError(f"unknown vault command {cmd}")
+
+
+class FakeButler:
+    """The Butler commands the helper runs itself. `mod` is the helper under test and `key` the
+    wallet in play. `auto` is a duty whose wallet signs by itself; otherwise a signature is a card
+    in `cards` (idempotency key -> None while it waits, a signature once approved, or "rejected")."""
+
+    def __init__(self, mod, key):
+        self.mod = mod
+        self.key = key
+        self.auto = False
+        self.cards = {}
+        self.calls = []
+
+    def approve(self, waiting, key=None):
+        with open(waiting["messageFile"]) as f:
+            self.cards[waiting["key"]] = sign_digest(key or self.key, ondo.personal_digest(f.read()))
+
+    def _signed(self, key, digest):
+        if not self.auto:
+            self.cards[key] = None
+            return {"status": "manual_signing_required", "ok": True, "idempotencyKey": key}
+        return {"status": "signed", "ok": True, "signature": sign_digest(self.key, digest),
+                "signer": address_of(self.key), "idempotencyKey": key}
+
+    def __call__(self, argv, timeout=60):
+        self.calls.append(argv)
+        opt = lambda name: argv[argv.index(name) + 1]
+        if argv[:2] == ["bevo-wallet", "signer"]:
+            return {"signerWallet": address_of(self.key), "walletScope": "duty" if self.mod.IN_DUTY else "main",
+                    "approval": "auto" if self.auto else "card"}
+        if argv[:2] == ["bevo-read", "request"]:
+            # As Butler's server answers `bevo-read request`: the card's state is `approvalStatus`.
+            if argv[2] not in self.cards:
+                return {"status": "not_found"}
+            card = self.cards[argv[2]]
+            row = {"key": argv[2], "route": "execute", "state": "manual"}
+            if card is None or card == "rejected":
+                return {**row, "approvalStatus": card or "pending"}
+            return {**row, "approvalStatus": "confirmed",
+                    "approvalOutcome": {"signature": card, "signer": address_of(self.key)}}
+        if argv[:3] == ["acp", "wallet", "sign-message"]:
+            return self._signed(opt("--idempotency-key"), ondo.personal_digest(opt("--message")))
+        if argv[:2] == ["bevo-wallet", "sign-typed-data"]:
+            typed = json.loads(opt("--data"))
+            return self._signed(opt("--idempotency-key"),
+                                ondo.approval_digest(typed["message"], typed["domain"]["verifyingContract"].lower()))
+        raise AssertionError(f"unexpected Butler command {argv[:3]}")
