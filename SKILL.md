@@ -181,7 +181,9 @@ read-only, for the Platforms row (fields and codes: `references/account.md`). In
 
 Ondo trading that runs by itself: read `references/duty.md` before filing the duty. It
 gets its own new wallet and `"autoExecute": true`, on the owner's yes to the rules it
-trades by, and then runs these commands with no cards.
+trades by, and then runs these commands with no cards. Only when the owner asks for it, a duty
+can trade their own Ondo account from the main wallet instead (`status` answers
+`walletScope: "main"`): read "On the main wallet" there first.
 
 ## Idempotency and retries
 

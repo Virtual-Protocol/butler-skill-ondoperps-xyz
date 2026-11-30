@@ -418,6 +418,51 @@ class DutyTest(OndoTest):
         self.ondo._SESSIONS.clear()
         self.assertIn("run `login`", self.refused(self.ondo.main, ["fills"]))
 
+    def test_a_duty_on_its_own_wallet_says_so_and_labels_its_session_the_dutys(self):
+        self.ondo.main(["login", "--accept-terms"])
+        status = self.ondo.main(["status"])
+        self.assertEqual(status["walletScope"], "duty")
+        self.assertNotIn("mainWallet", status)
+        self.assertTrue(all("--duty" in args for args in self.vault.set_args))
+
+
+class DutyOnMainWalletTest(OndoTest):
+    """A duty with no wallet of its own signs as the owner's main wallet: the owner's own account."""
+
+    def setUp(self):
+        super().setUp()
+        self.ondo.IN_DUTY = True
+        self.butler.scope = "main"
+        self.butler.auto = True
+
+    def test_it_trades_the_owners_own_account_and_says_so(self):
+        # The main wallet's sign-in is the owner's one card; its approvals then sign by themselves.
+        self.butler.auto = False
+        self.butler.approve(self.ondo.main(["login", "--accept-terms"]))
+        self.assertTrue(self.ondo.main(["login", "--accept-terms"])["done"])
+        self.assertEqual(self.fake.signer, OWNER)
+        self.butler.auto = True
+        self.butler.cards.clear()
+        status = self.ondo.main(["status"])
+        self.assertEqual((status["action"], status["walletScope"]), ("ready", "main"))
+        self.assertIn("first note", status["mainWallet"])
+        opened = self.ondo.main(DutyTest.OPEN)
+        self.assertEqual((opened["done"], opened["action"]), (True, "open"))
+        self.assertEqual(self.butler.cards, {})
+
+    def test_its_session_is_the_owners_and_never_labelled_a_dutys(self):
+        self.ondo.main(["login", "--accept-terms"])
+        self.assertTrue(self.vault.set_args)
+        self.assertFalse(any("--duty" in args for args in self.vault.set_args))
+
+    def test_a_sign_in_the_server_does_not_sign_by_itself_waits_on_the_owners_card(self):
+        self.butler.auto = False
+        waiting = self.ondo.main(["login", "--accept-terms"])
+        self.assertEqual((waiting["done"], waiting["needsApproval"]), (False, True))
+        self.assertEqual(self.fake.posts("/v1/auth/erc-4361/login/complete_challenge"), [])
+        self.butler.approve(waiting)
+        self.assertTrue(self.ondo.main(["login", "--accept-terms"])["done"])
+
 
 @unittest.skipUnless(shutil.which("node"), "needs node")
 class SessionScriptTest(unittest.TestCase):

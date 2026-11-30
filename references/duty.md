@@ -39,6 +39,35 @@ Size the funding card for the margin of every position the duty may hold at once
 about 2% for the bridge into Ondo and its fees, plus a little for the way back. Tell the
 owner which card they will see before it is filed.
 
+## On the main wallet
+
+A duty filed with no wallet of its own signs as the owner's main wallet. Its Ondo account is
+then **the owner's own**, the one chat trades in, not one of its own. Prefer its own wallet.
+File it on the main wallet only when the owner asks for that, and tell them first:
+
+- it trades their own Ondo account, next to anything they hold there from chat. It must
+  close only what it opened: keep the markets and sizes it opened in `bevo.state`;
+- money comes from and goes back to their main wallet, so there is no funding card and no
+  wallet to bring home at the end. The deposit into Ondo is an on-chain send from the main
+  wallet, which is always a card, autoExecute or not;
+- deleting the duty closes nothing at Ondo: Butler closes a venue out only for a duty's own
+  wallet. Its positions stay open in their account until the duty closes them (Ending it,
+  steps 1-3) or the owner does.
+
+`status` answers `walletScope: "main"` and a `mainWallet` line. On the first tick that
+shows it, say in the duty's first note that it trades the owner's own Ondo account from
+their main wallet.
+
+What signs by itself (with `"autoExecute": true`, as below): `open`, `close`, `stops`,
+`cancel` and `withdraw` are approved at once, as for a duty's own wallet. Ondo's sign-in
+(`login`) is a message, and the main wallet's message is always the owner's card: tell them
+when the duty is filed that they approve its sign-in once. After it, Ondo's trade-only key
+reads and trades with no new sign-in; a withdrawal, or an account Ondo gave no such key,
+needs another. The message that makes the wallet the withdrawal address, the first time, is
+a card too. Each such answer is `needsApproval: true`, and its card is already with the
+owner: never run its `card` line. Note it with `bevo.fail()`, and run the same command again
+on a later tick: it finishes once they approve.
+
 ## Calling the helper from a duty
 
 - Call every command by its bare name (`python3`, `acp`, `bevo-wallet`), never by an absolute
