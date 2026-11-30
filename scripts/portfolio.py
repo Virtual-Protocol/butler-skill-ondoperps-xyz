@@ -134,7 +134,7 @@ def session_fetch(address, vault=None, http=None):
     """A reader for `address`'s account, or None when this butler holds no Ondo account for it."""
     vault, http = vault or ondo._vault, http or ondo._http
     try:
-        got = vault("read", address, "--env", ondo.ENV)
+        got = vault("read", address)
     except ondo.Refused as e:
         raise Failure("NO_CREDENTIAL", str(e)[:200])
     if got.get("state") == "pending":

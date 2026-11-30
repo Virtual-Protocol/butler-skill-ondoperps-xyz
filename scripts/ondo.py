@@ -1,4 +1,4 @@
-"""Ondo Perps helper for the ondo-perps skill: sign-in, quotes, orders and reads.
+"""Ondo Perps helper for the ondoperps-xyz skill: sign-in, quotes, orders and reads.
 
 Stdlib only, and no private key: the Ondo account belongs to the wallet in play, the
 owner's own wallet in a chat or a duty's own wallet in that duty. Ondo signs a wallet in
@@ -36,18 +36,9 @@ import urllib.parse
 import urllib.request
 from decimal import ROUND_CEILING, ROUND_FLOOR, Decimal, InvalidOperation
 
-ENVS = {
-    "production": {"api": "https://api.ondoperps.xyz", "app": "app.ondoperps.xyz", "dir": ""},
-    "sandbox": {"api": "https://api.ondoperps-sandbox.xyz", "app": "app.ondoperps-sandbox.xyz", "dir": "sandbox"},
-}
-ENV = os.environ.get("ONDO_PERPS_ENV", "production")
-if ENV not in ENVS:
-    sys.stderr.write("error: ONDO_PERPS_ENV must be production or sandbox\n")
-    sys.exit(2)
-API = ENVS[ENV]["api"]
-APP_HOST = ENVS[ENV]["app"]
-HOME = os.path.join(os.environ.get("ONDO_PERPS_HOME") or os.path.join(os.path.expanduser("~"), ".ondo-perps"),
-                    ENVS[ENV]["dir"])
+API = "https://api.ondoperps.xyz"
+APP_HOST = "app.ondoperps.xyz"
+HOME = os.environ.get("ONDO_PERPS_HOME") or os.path.join(os.path.expanduser("~"), ".ondo-perps")
 LOGIN_PENDING_FILE = os.path.join(HOME, "login-pending.json")
 ADDRESS_PENDING_FILE = os.path.join(HOME, "address-pending.json")
 MARKETS_FILE = os.path.join(HOME, "markets.json")
@@ -71,6 +62,8 @@ TERMS_VERSION = 1
 PRIVACY_VERSION = 1
 CHAIN_IDS = {"arbitrum": 42161, "ethereum": 1}
 DEFAULT_NETWORK = "arbitrum"
+# Deposits go in on Ethereum only (2026-11-30): Ondo's docs disagree on Arbitrum.
+DEPOSIT_NETWORK = "ethereum"
 # How far past the best price an immediate order may fill, unless the owner names another.
 DEFAULT_SLIPPAGE_PCT = Decimal("0.5")
 MAX_SLIPPAGE_PCT = Decimal("5")
@@ -454,14 +447,14 @@ _SESSIONS = {}
 def _session(owner):
     """Ondo's session for this wallet, as the vault holds it. Read once in a run."""
     if owner not in _SESSIONS:
-        got = _vault("read", owner, "--env", ENV)
+        got = _vault("read", owner)
         _SESSIONS[owner] = {**(got.get("session") if isinstance(got.get("session"), dict) else {}), "owner": owner}
     return _SESSIONS[owner]
 
 
 def _save_session(owner, **fields):
     s = _session(owner)
-    _vault("set", owner, "--env", ENV, *(["--duty"] if IN_DUTY else []), send=json.dumps(fields))
+    _vault("set", owner, *(["--duty"] if IN_DUTY else []), send=json.dumps(fields))
     for name, value in fields.items():
         if value is None:
             s.pop(name, None)
@@ -1786,16 +1779,25 @@ def _account_id(owner):
     return account_id
 
 
-def deposit_plan(owner, amount, network):
+def deposit_plan(owner, amount):
     usdc = _positive(amount, "--amount")
     if usdc != round(usdc, 2):
         raise Refused("give --amount in dollars and cents")
-    net = _network(network)
+    net = _network(DEPOSIT_NETWORK)
+    # Session only, like the address book and withdraw: the trade-only key has no transfer scope.
     got = call(owner, "POST", "/v1/provision_address",
-               {"network": net, "symbol": "USDC", "deposit_destination": {"id": _account_id(owner), "wallet": "margin"}})
+               {"network": net, "symbol": "USDC", "deposit_destination": {"id": _account_id(owner), "wallet": "margin"}},
+               session_only=True)
     address = str(got.get("address") or "")
     if not re.fullmatch(r"0x[0-9a-fA-F]{40}", address):
         raise Refused("Ondo gave no deposit address; nothing can be sent")
+    # Production has answered "avax-c-chain" whatever network was asked for; USDC sent on
+    # another chain to that address may never be credited.
+    chain = str(got.get("chain") or "")
+    if chain != net:
+        raise Refused(f"Ondo gave a deposit address for {chain or 'an unnamed chain'}, not {net}; nothing can be "
+                      "sent to it. Do not send USDC to it or try another network: tell the owner funding is "
+                      "unavailable until Ondo fixes its deposit address")
     return {"depositAddress": address, "network": net, "chainId": CHAIN_IDS[net], "token": "usdc",
             "amountUsd": float(usdc),
             "note": f"only USDC sent on {net} (chain {CHAIN_IDS[net]}) to this address is credited; it shows in "
@@ -2015,11 +2017,10 @@ def main(argv):
     fl = owned("fills")
     fl.add_argument("--market")
     fl.add_argument("--limit", type=int, default=20)
-    dp = owned("deposit-plan")
+    owned("deposit-plan").add_argument("--amount", required=True)
     wd = owned("withdraw")
-    for s in (dp, wd):
-        s.add_argument("--amount", required=True)
-        s.add_argument("--network", help="arbitrum (default) or ethereum")
+    wd.add_argument("--amount", required=True)
+    wd.add_argument("--network", help="arbitrum (default) or ethereum")
     wd.add_argument("--key", required=True)
     a = p.parse_args(argv)
 
@@ -2092,7 +2093,7 @@ def _run(a, owner):
     if a.cmd == "fills":
         return fills(owner, a.market, a.limit)
     if a.cmd == "deposit-plan":
-        return deposit_plan(owner, a.amount, a.network)
+        return deposit_plan(owner, a.amount)
     if a.cmd == "deposits":
         return deposits(owner)
     if a.cmd == "withdraw":

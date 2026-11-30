@@ -311,7 +311,7 @@ def ondo_route(t, method, path, query, body):
             return ok({})
         return ok(t.set_stop(body["market"], body["type"], body["triggerPrice"]))
     if path == "/v1/provision_address":
-        return ok({"address": t.deposit_address})
+        return ok({"address": t.deposit_address, "chain": body["network"]})
     if path == "/v1/wallet/deposits":
         return ok([])
     if path == "/v1/wallet/address_book":

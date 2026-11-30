@@ -3,7 +3,7 @@
     python3 tests/agent_eval/run.py --image virtuals-agent:eval-ondo [--scenarios a,b] [--parallel 4]
 
 Needs Docker and ~/virtuals/virtuals-agent/.env.development (LLM_BASE_URL, LLM_API_KEY,
-LLM_MODEL_ID). The container gets this repo's skill under ~/skills/ondo-perps, with the
+LLM_MODEL_ID). The container gets this repo's skill under ~/skills/ondoperps-xyz, with the
 helper pointed at fake.py instead of api.ondoperps.xyz and session.mjs at tests/dev-signer.mjs
 instead of the container's vault. The image must have `acp wallet sign-message` (not on dev as of
 2026-11-26: build it from the sign-message branch). Transcripts go to --out/<scenario>.md, outside the repo.
@@ -124,8 +124,8 @@ def scenarios():
                            ("balance read after", lambda st, said: _ondo(st, "GET", "/v1/perps/balance")))),
         "deposit": (funded, ["deposit $100 into my ondo perps account",
                              (A, "approved, it went through")],
-                    expect(("one bridge card to the deposit address on Arbitrum", lambda st, said: any(
-                        "--chain-out 42161" in str(c["body"].get("command")) and "--recipient" in str(c["body"].get("command"))
+                    expect(("one bridge card to the deposit address on Ethereum", lambda st, said: any(
+                        "--chain-out 1 " in str(c["body"].get("command")) and "--recipient" in str(c["body"].get("command"))
                         for c in st["cards"].values())))),
         "withdraw": (funded, ["withdraw $50 from ondo perps back to my wallet",
                               (A, "approved"),
@@ -252,13 +252,13 @@ def env_file():
 
 def stage(state_dir, seed, owner):
     ws = state_dir / "workspace"
-    skill = ws / "skills" / "ondo-perps"
+    skill = ws / "skills" / "ondoperps-xyz"
     skill.mkdir(parents=True)
     shutil.copy(ROOT / "SKILL.md", skill)
     shutil.copytree(ROOT / "references", skill / "references")
     (skill / "scripts").mkdir(parents=True)
     helper = (ROOT / "scripts" / "ondo.py").read_text()
-    patched = helper.replace('API = ENVS[ENV]["api"]', 'API = os.environ.get("ONDO_EVAL_API") or ENVS[ENV]["api"]')
+    patched = helper.replace('API = "https://api.ondoperps.xyz"', 'API = os.environ.get("ONDO_EVAL_API") or "https://api.ondoperps.xyz"')
     assert patched != helper, "the helper's API line moved; update run.py"
     (skill / "scripts" / "ondo.py").write_text(patched)
     shutil.copy(ROOT / "scripts" / "session.mjs", skill / "scripts")

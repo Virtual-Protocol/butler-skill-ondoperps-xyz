@@ -136,7 +136,7 @@ Up to 8 opens on one card, one row each, as a JSON list:
 ```
 
 ```sh
-python3 ~/skills/ondo-perps/scripts/ondo.py open-batch --orders '<JSON list>' --key <KEY>:batch
+python3 ~/skills/ondoperps-xyz/scripts/ondo.py open-batch --orders '<JSON list>' --key <KEY>:batch
 ```
 
 Each order is checked as one `open` is: `worst_price` from a fresh `quote`, or `limit`
@@ -151,9 +151,9 @@ seconds, for `--minutes` (5 minutes to 24 hours, 2 to 200 child orders, the minu
 whole number of `--every`).
 
 ```sh
-python3 ~/skills/ondo-perps/scripts/ondo.py twap --market <MARKET> --side <SIDE> --size <SIZE> --minutes <N> --every <SECONDS> --price-limit <PRICE> --leverage <N> --key <KEY>:twap
-python3 ~/skills/ondo-perps/scripts/ondo.py twap-status [--id <twapId>]
-python3 ~/skills/ondo-perps/scripts/ondo.py twap-cancel --id <twapId> --key <KEY>:twapstop
+python3 ~/skills/ondoperps-xyz/scripts/ondo.py twap --market <MARKET> --side <SIDE> --size <SIZE> --minutes <N> --every <SECONDS> --price-limit <PRICE> --leverage <N> --key <KEY>:twap
+python3 ~/skills/ondoperps-xyz/scripts/ondo.py twap-status [--id <twapId>]
+python3 ~/skills/ondoperps-xyz/scripts/ondo.py twap-cancel --id <twapId> --key <KEY>:twapstop
 ```
 
 Quote it first with their own figure, `quote --size <SIZE>` (never a dollar figure you

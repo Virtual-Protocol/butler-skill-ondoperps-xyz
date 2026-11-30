@@ -1,5 +1,7 @@
 """`scripts/ondo.py` against a fake Ondo Perps: the login, quotes, orders and withdrawals."""
+import contextlib
 import importlib.util
+import io
 import json
 import os
 import shutil
@@ -193,7 +195,6 @@ class OndoTest(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         os.environ["ONDO_PERPS_HOME"] = self.tmp.name
-        os.environ.pop("ONDO_PERPS_ENV", None)
         self.ondo = load()
         self.ondo.SCRATCH_DIR = self.tmp.name
         self.ondo.time.sleep = lambda s: None
@@ -917,10 +918,30 @@ class MoneyTest(OndoTest):
 
     def test_a_deposit_plan_names_the_address_and_chain_and_refuses_other_networks(self):
         self.signed_in()
-        plan = self.ondo.deposit_plan(OWNER, "25", None)
-        self.assertEqual((plan["chainId"], plan["network"], plan["amountUsd"]), (42161, "arbitrum", 25.0))
-        self.assertEqual(self.fake.posts("/v1/provision_address")[0][2]["deposit_destination"], {"id": "42", "wallet": "margin"})
-        self.assertIn("arbitrum or ethereum", self.refused(self.ondo.deposit_plan, OWNER, "25", "solana"))
+        plan = self.ondo.deposit_plan(OWNER, "25")
+        self.assertEqual((plan["chainId"], plan["network"], plan["amountUsd"]), (1, "ethereum", 25.0))
+        sent = self.fake.posts("/v1/provision_address")[0][2]
+        self.assertEqual((sent["network"], sent["deposit_destination"]), ("ethereum", {"id": "42", "wallet": "margin"}))
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            self.run_cli("deposit-plan", "--amount", "25", "--network", "arbitrum")
+
+    def test_a_deposit_address_for_another_chain_is_refused(self):
+        self.signed_in()
+        self.ondo._http = lambda method, path, body=None, **kw: (
+            {"address": "0x" + "cd" * 20, "chain": "avax-c-chain"} if path == "/v1/provision_address"
+            else self.fake(method, path, body, **kw))
+        why = self.refused(self.ondo.deposit_plan, OWNER, "25")
+        self.assertIn("avax-c-chain, not ethereum", why)
+        self.assertNotIn("0x" + "cd" * 20, why)
+
+    def test_a_deposit_address_is_asked_for_under_the_session_only(self):
+        self.signed_in()
+        self.ondo.deposit_plan(OWNER, "25")
+        self.assertEqual(self.fake.auth[-1], "session")
+        self.lapse()
+        self.fake.calls.clear()
+        self.assertIn("run `login`", self.refused(self.ondo.deposit_plan, OWNER, "25"))
+        self.assertEqual(self.fake.posts("/v1/provision_address"), [])
 
 
 if __name__ == "__main__":

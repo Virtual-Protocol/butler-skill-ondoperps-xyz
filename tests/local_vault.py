@@ -58,7 +58,7 @@ class LocalVault:
         self.reads = 0
 
     def __call__(self, cmd, owner, *args, send=None):
-        session = self.items.setdefault(owner, {}).setdefault("session_sandbox" if "sandbox" in args else "session", {})
+        session = self.items.setdefault(owner, {}).setdefault("session", {})
         if cmd == "read":
             self.reads += 1
             return {"ok": True, "session": json.loads(json.dumps(session))}

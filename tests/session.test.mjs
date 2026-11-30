@@ -34,13 +34,12 @@ test("run by hand it prints nothing and does nothing", () => {
   }
 });
 
-test("a session is saved as a venue credential, patched in place, per wallet and per environment", () => {
+test("a session is saved as a venue credential, patched in place, per wallet", () => {
   const v = vault();
   assert.deepEqual(v.call("read").reply, { ok: true, session: {}, state: "not_found" });
   const saved = v.call("set", { input: JSON.stringify({ token: "jwt", accountId: "42", apiKey: { keyId: "k", secret: "s" } }) });
   assert.deepEqual([saved.code, saved.stdout, saved.reply], [0, "", { ok: true }]);
   assert.equal(v.call("set", { input: JSON.stringify({ token: null, termsAccepted: true }) }).reply.ok, true);
-  assert.equal(v.call("set", { args: ["--env", "sandbox"], input: JSON.stringify({ token: "sand" }) }).reply.ok, true);
   assert.equal(v.call("set", { owner: DUTY, args: ["--duty"], input: JSON.stringify({ token: "duty" }) }).reply.ok, true);
   const items = v.items();
   assert.deepEqual(Object.keys(items).sort(), [`ondo.${OWNER}`, `ondo.${DUTY}`]);
@@ -49,10 +48,8 @@ test("a session is saved as a venue credential, patched in place, per wallet and
   assert.equal(items[`ondo.${DUTY}`].label, "Ondo Perps session (duty wallet)");
   assert.deepEqual(JSON.parse(items[`ondo.${OWNER}`].value), {
     session: { accountId: "42", apiKey: { keyId: "k", secret: "s" }, termsAccepted: true },
-    session_sandbox: { token: "sand" },
   });
   assert.deepEqual(v.call("read").reply.session, { accountId: "42", apiKey: { keyId: "k", secret: "s" }, termsAccepted: true });
-  assert.deepEqual(v.call("read", { args: ["--env", "sandbox"] }).reply.session, { token: "sand" });
   assert.deepEqual(v.call("read", { owner: DUTY }).reply.session, { token: "duty" });
 });
 
@@ -64,7 +61,7 @@ test("what else the item holds is kept, and a bad patch is refused", () => {
   assert.equal(v.call("set", { input: JSON.stringify({ secret: "x" }) }).reply.code, "bad_args");
   assert.equal(v.call("set", { input: "not json" }).reply.code, "bad_args");
   assert.equal(v.call("set", { input: JSON.stringify({ token: "x".repeat(5000) }) }).reply.code, "vault_invalid");
-  assert.equal(v.call("read", { args: ["--env", "staging"] }).reply.code, "bad_args");
+  assert.equal(v.call("read", { args: ["--env", "sandbox"] }).reply.code, "bad_args");
   assert.equal(v.call("read", { owner: "nope" }).reply.code, "bad_args");
 });
 

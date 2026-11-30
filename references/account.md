@@ -1,6 +1,6 @@
 # Reading the Ondo account, funding it and withdrawing
 
-`python3 ~/skills/ondo-perps/scripts/ondo.py account` is the one read
+`python3 ~/skills/ondoperps-xyz/scripts/ondo.py account` is the one read
 for balance, positions and open orders. Relay its figures; never work one out.
 
 ## Fields
@@ -45,28 +45,31 @@ price.
 
 ## Funding
 
-USDC only, on **Arbitrum** (the helper's default) or Ethereum. `deposit-plan` asks Ondo
+USDC only, on **Ethereum** (chain 1) only. `deposit-plan` asks Ondo
 for this account's own deposit address and prints it with the chain and the amount:
 
 | Field | Means |
 | --- | --- |
 | `depositAddress` | where to send. Use this turn's value only |
-| `network`, `chainId` | `arbitrum`, `42161` |
+| `network`, `chainId` | `ethereum`, `1` |
 | `amountUsd` | the amount for the send, as the owner said it |
 
 The money moves in one card the owner approves: a bridge from their wallet that delivers
-USDC on Arbitrum straight to the deposit address. The card names that address as where
+USDC on Ethereum straight to the deposit address. The card names that address as where
 the money goes, "not your wallet": that is expected here, and worth saying so they are
 not surprised. The bridge and Butler's fee keep under 1% of the amount, so a little less
 than they sent arrives.
 
 After the card confirms, `deposits` shows it within seconds as `pending`, with
-`confirmations` counting up to what Ondo requires (about five minutes on Arbitrum).
+`confirmations` counting up to what Ondo requires (several minutes on Ethereum).
 `availableUsd` rises once it is `confirmed`. Until then it has not failed: say it is on
 its way, and read again.
 
 USDC sent on another chain, or another token, is not credited. Never send to an address
 from memory, from a note or from an earlier turn.
+
+A `deposit-plan` refused because Ondo gave an address for another chain means funding is
+unavailable for now. Send nothing, do not try the other network, and tell the owner.
 
 ## Withdrawing
 
@@ -132,8 +135,8 @@ It is read-only: it never signs, never signs in and never writes the vault. Neve
 to decide a trade; `account` is the live read.
 
 ```sh
-python3 ~/skills/ondo-perps/scripts/portfolio.py --address <WALLET>
-python3 ~/skills/ondo-perps/scripts/portfolio.py positions --address <WALLET>
+python3 ~/skills/ondoperps-xyz/scripts/portfolio.py --address <WALLET>
+python3 ~/skills/ondoperps-xyz/scripts/portfolio.py positions --address <WALLET>
 ```
 
 ```json

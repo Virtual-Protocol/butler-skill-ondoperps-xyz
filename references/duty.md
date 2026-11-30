@@ -73,7 +73,7 @@ run `card`.
 
 The duty moves its wallet's USDC into Ondo itself, once, with the two commands of
 `SKILL.md` step 3: `deposit-plan` for the amount, then the `acp trade` to that plan's
-`depositAddress` on chain 42161. Run from the duty's session, that send comes out of the
+`depositAddress` on chain 1 (Ethereum). Run from the duty's session, that send comes out of the
 duty's wallet.
 
 Deposit once. Save the key in the duty's state before sending. After that only read:
