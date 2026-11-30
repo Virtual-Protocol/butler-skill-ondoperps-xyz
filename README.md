@@ -98,7 +98,7 @@ set that duty to sign by itself.
   no session in the vault is empty; an account that cannot be read is unreadable, never
   empty.
 - `withdraw --all` cancels every order, closes every position at the market (within 5%),
-  and withdraws the cash to the duty's own wallet on Arbitrum, the only address it ever
+  and withdraws the cash to the duty's own wallet on Ethereum, the only address it ever
   names. `--cash` leaves positions open. It signs as the duty's wallet through
   `acp wallet sign-message --auto-execute` (Ondo's sign-in when the session has run out,
   and the withdrawal address the first time), and runs only for the wallet the Butler
@@ -181,34 +181,47 @@ server (2026-11-27 and 2026-11-30) and from a staging butler (2026-11-30):
   order's approval card. `confirm` reached Ondo and was refused only for `insufficient_margin`.
 - The API key's HMAC: `GET /v1/account` signed with the trade-only key answered. The same
   key on `provision_address` answers `key_doesnt_have_scope` (no transfer scope).
-- `deposit-plan`: from a local machine, Ondo returns an address, but labels it
-  `chain: avax-c-chain` for every `network` (`ethereum` included, against its own spec),
-  and the helper refuses it. From staging's AWS servers, Cloudflare answers
+- `deposit-plan`: each `provision_address` call makes a new address, and Ondo caps an
+  account at 10 (`deposit_address_limit_reached`, 2026-11-30). Its answer labels the address
+  `chain: avax-c-chain` whatever `network` was asked for, but
+  `POST /v1/wallet/deposit_address/list` files the same address under `ethereum`, `arbitrum`
+  and `avalanche` alike. So the helper lists first and reuses the account's `ethereum` row,
+  provisions only when there is none, and trusts the list, not the label. A real deposit
+  confirmed it (2026-11-30): 2.97 USDC sent on Ethereum to the listed address showed in
+  `deposits` within a minute, counted 14 confirmations in about 3 minutes, and was then
+  available; `venue.py precheck` showed it as `inTransitUsd` meanwhile. From staging's AWS servers, Cloudflare answers
   `provision_address` with a challenge page (403 HTML) before Ondo sees it. Without auth,
   the same challenge is on `withdraw` and both `address_book` challenge calls. Both points are
   with Ondo.
+- `withdraw` on Ethereum, end to end (2026-11-30, andrew4): the `VenueAction` card, then
+  the withdrawal-address card (Ondo's message reads `I authorize adding <address> as my
+  withdrawal address`, sign-in shaped), then `POST /v1/withdraw`. $1 USDC reached the wallet
+  on Ethereum about 40 seconds later; Ondo took its $1 fee from the balance on top. Ondo's
+  list says `WITHDRAWAL_PENDING`, then `WITHDRAWAL_SUCCESS` (the helper says `pending`,
+  `complete`). `get_withdrawal_status` for an unknown id errors (`withdrawal_not_found`).
+- `withdraw` on Solana is refused: `withdrawal_network_disabled`, "withdrawals of USDC on
+  solana are currently disabled". Ondo does accept a Solana address in the address book.
+- The deposit leg `acp trade ... --chain-out 1 --recipient <depositAddress>` delivered
+  USDC to the Ondo deposit address on Ethereum (2026-11-30).
 
-**Never run against Ondo:** a fill, `close`, `stops`, `cancel`, `withdraw`, the
-withdrawal-address card, anything in a duty. They are built from the OpenAPI spec and
-exercised only against the fake exchange in `tests/`. Before listing this skill, walk them
-on a funded account, in order, and fix what differs:
+**Never run against Ondo:** a close, `stops`, `cancel`, the `acp trade` home leg to
+Base, anything in a duty. They are built from the OpenAPI spec and exercised only against
+the fake exchange in `tests/`. Before listing this skill, walk them on a funded account,
+in order, and fix what differs.
+
+Withdrawals go out on Ethereum only: Ondo's docs also name Arbitrum, but its API spec does
+not, so the helper refuses it.
 
 | Check | Why it is uncertain |
 | --- | --- |
 | `POST /v1/agreement` with `{termsVersion: 1, privacyVersion: 1}` | from the integration guide only; the path is not in the OpenAPI spec, and the account example shows `termsVersion: 2` |
-| A deposit to `provision_address`'s address is credited on Ethereum | Ondo labels the address `avax-c-chain`; the helper refuses it until Ondo answers |
 | A reduce-only close as `limit` + `IOC` | `reduce_only_invalid_tif` exists; the helper falls back to Ondo's `market` type on it |
 | An IOC order's answer already carries its fill | the helper re-reads once when it is still `pending` or `open` |
-| `get_withdrawal_status` for an unknown `customer_withdrawal_id` errors rather than returning an empty result | used as the replay check |
-| The address-book message's wording, and whether a new address has a cooldown | the helper refuses a message that lacks "withdrawal address" or names another address |
+| `acp trade --chain-in 1 --chain-out 8453` brings the USDC home | the trading service lists its chains at runtime; only the opposite direction has run |
+| Whether a new withdrawal address has a cooldown | none seen: the Ethereum withdrawal went out at once |
 | `clientOrderId` lookups (`client:<id>`) find filled and cancelled orders, not just open ones | the idempotency of `open` and `close` rests on it |
 | The 1 request/second limit applies per account, and public reads share it | the helper paces every request at 1.1 s |
 | Ondo's session token and the trade-only key fit the vault item (4096 bytes for the whole value) | never seen; a larger one makes the sign-in fail on the vault's refusal |
-
-The Butler side is also unrun: that `bevo-send --chain 42161` sends USDC from the
-owner's wallet on Arbitrum to a bare address, and that `acp trade ... --chain-out 1`
-lands USDC at the Ondo deposit address on Ethereum. Both are read off virtuals-agent's `send.mjs` and `butler.mjs`, not
-tried.
 
 ## How the pieces fit
 
@@ -221,7 +234,7 @@ tried.
 | Quote | `ondo.py quote` | Sizes the order from the live book, bounds its price, estimates the liquidation price, writes the `liquidation_line` sentence, and says why it cannot trade. Places nothing. |
 | Trading | `ondo.py open`, `close`, `stops`, `cancel` | Prepare an order. An immediate order is a limit IOC at the bound the owner saw, never a bare market order. |
 | Approval | `acp wallet sign-typed-data`, then `ondo.py confirm` | The card, and the only command that changes anything at Ondo. In a duty the helper asks the duty's wallet and confirms in one command. |
-| Withdrawing | `ondo.py withdraw`, then `acp trade` | To the owner's wallet on Arbitrum only (all Ondo pays out on), then straight on to Base. |
+| Withdrawing | `ondo.py withdraw`, then `acp trade` | To the owner's wallet on Ethereum (the only chain Ondo pays out on here), then on to USDC on Base. |
 
 ## Safety model
 

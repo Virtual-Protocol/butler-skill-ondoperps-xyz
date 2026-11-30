@@ -65,6 +65,7 @@ class FakeOndo:
         self.twaps = []
         self.stop_bodies = []
         self.twap_stopped = False
+        self.deposit_addresses = []
 
     def place(self, body):
         resting = body.get("timeInForce") == "GTC"
@@ -129,6 +130,8 @@ class FakeOndo:
         if path.startswith("/v1/perps/orders?"):
             status = path.split("status=")[1].split("&")[0]
             return [o for o in self.orders.values() if o["status"] == status]
+        if method == "DELETE" and path.startswith("/v1/perps/stop_order?market="):
+            return None
         if path == "/v1/perps/stop_order":
             self.stop_bodies.append(body)
             return {"market": body["market"], "stopLoss": body["triggerPrice"], "takeProfit": None}
@@ -186,7 +189,15 @@ class FakeOndo:
             self.withdrawals[body["customer_withdrawal_id"]] = {"withdrawal_id": "w1", "withdrawal_status": "pending"}
             return {"withdrawal_id": "w1", "withdrawal_status": "pending"}
         if path == "/v1/provision_address":
-            return {"address": "0x" + "ab" * 20, "chain": body["network"]}
+            address = "0x" + f"{len(self.deposit_addresses) // 3 + 0xa0:02x}" * 20
+            for net in ("avalanche", "ethereum", "arbitrum"):
+                self.deposit_addresses.append({"coin": "USDC", "network": net, "address": address,
+                                               "depositDestination": body["deposit_destination"]})
+            return {"address": address, "chain": "avax-c-chain", "accountId": body["deposit_destination"]["id"],
+                    "symbol": "USDC"}
+        if path == "/v1/wallet/deposit_address/list":
+            return [r for r in self.deposit_addresses if r["coin"] in body["coins"]
+                    and r["network"] == body.get("network", r["network"])]
         raise AssertionError(f"unexpected request {method} {path}")
 
 
@@ -620,12 +631,12 @@ class ApprovalTest(OndoTest):
         # The server's sign card refuses a missing verifyingContract and any field over 80 characters.
         self.assertEqual(typed["domain"]["verifyingContract"].lower(), self.ondo.APPROVAL_ADDRESS)
         self.assertTrue(all(len(str(v)) <= 80 for v in typed["message"].values()))
-        self.assertLessEqual(len(typed["types"]["Approval"]), 12)
+        self.assertLessEqual(len(typed["types"]["VenueAction"]), 12)
         with open(card["readingFile"]) as f:
             reading = json.load(f)
-        self.assertEqual(reading["Opens"], "long 5 NVDA-USD.P on Ondo Perps")
         self.assertIn("100.5 or better", reading["Fills"])
-        self.assertEqual(reading["Stop loss"], "90")
+        # A reading row only says what the signed rows do not: no market, size or stop again.
+        self.assertFalse({"Opens", "Stop loss"} & set(reading))
         # The card, its check and its confirm all carry the prepared key, so it is never retyped.
         self.assertTrue(card["card"].endswith("--idempotency-key k:open"))
         self.assertIn(card["typedDataFile"], card["card"])
@@ -743,7 +754,7 @@ class MoreOrderTypesTest(OndoTest):
         self.fake.positions = self.LONG
         card = self.run_cli("stops", "--market", "NVDA", "--stop-loss", "90", "--quantity", "2", "--key", "k:part")
         with open(card["readingFile"]) as f:
-            self.assertIn("closes 2 of it", json.load(f)["Stop loss"])
+            self.assertIn("closes 2 of it", json.load(f)["How it works"])
         self.approve(card, "k:part")
         self.assertEqual(self.fake.stop_bodies[-1]["quantity"], "2")
         self.assertIn("more than is held", self.refused(self.run_cli, "stops", "--market", "NVDA", "--stop-loss", "90",
@@ -756,7 +767,7 @@ class MoreOrderTypesTest(OndoTest):
                                      "price": "95", "size": "1", "filledSize": "0", "status": "open"}
         card = self.run_cli("cancel", "--all", "--key", "k:all")
         with open(card["readingFile"]) as f:
-            self.assertEqual(json.load(f)["Cancels"], "2 resting orders")
+            self.assertEqual(sorted(json.load(f))[:2], ["Already filled", "Order 1"])
         # An order placed after the card is not the owner's to lose to it.
         self.fake.orders["c"] = {"orderId": "o9", "market": "NVDA-USD.P", "side": "buy", "type": "limit",
                                  "price": "94", "size": "1", "filledSize": "0", "status": "open"}
@@ -828,6 +839,163 @@ class MoreOrderTypesTest(OndoTest):
         self.assertEqual(self.fake.twaps, [])
 
 
+class CardTest(OndoTest):
+    """Every action's card is a `VenueAction` for ondoperps.xyz whose rows come from its hashed
+    details, and `confirm` carries out nothing whose card and details disagree."""
+
+    BOUND = ["key", "detailsHash", "deadline"]
+
+    def setUp(self):
+        super().setUp()
+        self.signed_in()
+        self.reset()
+        self.in_book()
+        self.batch_file = os.path.join(self.tmp.name, "orders.json")
+        with open(self.batch_file, "w") as f:
+            json.dump([{"market": "NVDA", "side": "long", "size": "1", "leverage": "2", "worst_price": "100.5"},
+                       {"market": "NVDA", "side": "long", "size": "2", "leverage": "2", "limit": "95"}], f)
+
+    def reset(self):
+        self.fake.positions = [{"market": "NVDA-USD.P", "direction": "long", "netQuantity": "5", "markPrice": "100"}]
+        self.fake.orders = {cid: {"orderId": oid, "market": "NVDA-USD.P", "side": "buy", "type": "limit", "price": "95",
+                                  "size": "1", "filledSize": "0", "status": "open"} for cid, oid in (("a", "o7"), ("b", "o8"))}
+        self.fake.twap_stopped = False
+
+    def cards(self):
+        """One card per action, the rows each must show, and its key."""
+        nvda = "NVDA-USD.P"
+        return [
+            (("open", "--market", "NVDA", "--side", "long", "--size", "5", "--leverage", "5", "--worst-price", "100.5",
+              "--stop-loss", "90", "--take-profit", "120"),
+             "open", {"market": nvda, "side": "long", "size": "5", "leverage": "5", "price": "market, at worst 100.5",
+                      "stopLoss": "90", "takeProfit": "120"}),
+            (("open", "--market", "NVDA", "--side", "long", "--size", "1", "--leverage", "3", "--limit", "100",
+              "--ioc"),
+             "open", {"market": nvda, "side": "long", "size": "1", "leverage": "3", "price": "limit 100, now or cancelled",
+                      "stopLoss": "", "takeProfit": ""}),
+            (("open", "--market", "NVDA", "--side", "long", "--size", "1", "--leverage", "3", "--limit", "95",
+              "--post-only"),
+             "open", {"market": nvda, "side": "long", "size": "1", "leverage": "3", "price": "limit 95, post-only",
+                      "stopLoss": "", "takeProfit": ""}),
+            (("close", "--market", "NVDA"), "close", {"market": nvda, "size": "5", "price": "market, within 0.5%"}),
+            (("close", "--market", "NVDA", "--size", "2", "--limit", "101"),
+             "close", {"market": nvda, "size": "2", "price": "limit 101"}),
+            (("stops", "--market", "NVDA", "--stop-loss", "90", "--take-profit", "120"),
+             "set_stops", {"market": nvda, "side": "long", "size": "all", "stopLoss": "90", "takeProfit": "120"}),
+            (("stops", "--market", "NVDA", "--stop-loss", "90", "--quantity", "2"),
+             "set_stops", {"market": nvda, "side": "long", "size": "2", "stopLoss": "90", "takeProfit": ""}),
+            (("stops", "--market", "NVDA", "--clear"), "clear_stops", {"market": nvda, "side": "long"}),
+            (("cancel", "--order-id", "o7"), "cancel", {"market": nvda, "orderId": "o7"}),
+            (("cancel", "--all"), "cancel_orders", {"market": "all markets", "count": "2"}),
+            (("cancel", "--all", "--market", "NVDA"), "cancel_orders", {"market": nvda, "count": "2"}),
+            (("open-batch", "--orders-file", self.batch_file), "batch", {"count": "2", "total": "$290.50"}),
+            (("twap", "--market", "NVDA", "--side", "long", "--size", "2", "--minutes", "10", "--every", "60",
+              "--leverage", "2", "--price-limit", "101"),
+             "twap", {"market": nvda, "side": "long", "size": "2", "leverage": "2", "minutes": "10",
+                      "priceLimit": "101", "reduceOnly": "no"}),
+            (("twap-cancel", "--id", "twap_1"), "stop_twap", {"market": nvda, "side": "buy"}),
+            (("withdraw", "--amount", "50"),
+             "withdraw", {"amount": "50 USDC", "to": self.ondo.checksum(OWNER), "network": "ethereum"}),
+        ]
+
+    def prepared(self, argv, i):
+        key = f"k:card{i}"
+        return key, self.run_cli(*argv, "--key", key)
+
+    def typed(self, card):
+        with open(card["typedDataFile"]) as f:
+            return json.load(f)
+
+    def test_every_action_shows_its_own_rows_for_ondoperps_xyz(self):
+        for i, (argv, action, rows) in enumerate(self.cards()):
+            with self.subTest(argv=argv):
+                key, card = self.prepared(argv, i)
+                typed = self.typed(card)
+                self.assertEqual(typed["primaryType"], "VenueAction")
+                self.assertEqual(typed["domain"]["name"], "ondoperps.xyz")
+                self.assertEqual(typed["domain"]["verifyingContract"].lower(), "0x" + "0" * 32 + "4f6e646f")
+                names = [f["name"] for f in typed["types"]["VenueAction"]]
+                self.assertEqual(names, ["action", *rows, *self.BOUND])
+                self.assertLessEqual(len(names), 12)
+                message = typed["message"]
+                self.assertEqual({n: message[n] for n in ["action", *rows]}, {"action": action, **rows})
+                self.assertTrue(all(len(str(v)) <= 80 for v in message.values()))
+                self.assertNotIn("owner", message)
+
+    def test_the_venue_name_is_the_skills_own(self):
+        self.assertEqual(self.ondo.VENUE, "ondoperps.xyz")
+        self.assertEqual(self.ondo.APPROVAL_DOMAIN["name"], self.ondo.VENUE)
+
+    def resign(self, pending):
+        message = self.ondo._read_json(pending)
+        return dev.sign_digest(OWNER_KEY, self.ondo.approval_digest(message, message["account"]))
+
+    def writes(self):
+        return [c for c in self.fake.calls if c[0] in ("POST", "DELETE") and c[1] != "/v1/get_withdrawal_status"]
+
+    def test_a_row_edited_after_the_card_carries_out_nothing_even_when_signed(self):
+        for i, (argv, action, rows) in enumerate(self.cards()):
+            with self.subTest(argv=argv):
+                key, card = self.prepared(argv, i)
+                pending = self.ondo._pending_file(self.ondo._client_id(key))
+                message = self.ondo._read_json(pending)
+                first = next(iter(rows))
+                message[first] = message[first] + "9" if first != "to" else self.ondo.checksum(OTHER)
+                self.ondo._write_private(pending, message)
+                before = len(self.writes())
+                why = self.refused(self.run_cli, "confirm", "--key", key, "--signature", self.resign(pending))
+                self.assertIn("not what would be done", why)
+                self.assertEqual(len(self.writes()), before)
+
+    def test_details_edited_after_the_card_carry_out_nothing_even_when_signed(self):
+        def edit(action, args):
+            if action == "batch":
+                args["orders"][1]["size"] = "20"
+            elif action == "cancel_orders":
+                args["order_ids"].append("o9")
+            elif action == "cancel":
+                args["order_id"] = "o8"
+            elif action == "clear_stops":
+                args["direction"] = "short"
+            elif action == "stop_twap":
+                args["market"] = "BTC-USD.P"
+            elif action == "set_stops":
+                args["stop_loss"] = "80"
+            elif action == "withdraw":
+                args["amount"] = "500"
+            else:
+                args["size"] = args["size"] + "0"
+        for i, (argv, action, rows) in enumerate(self.cards()):
+            with self.subTest(argv=argv):
+                key, card = self.prepared(argv, i)
+                pending = self.ondo._pending_file(self.ondo._client_id(key))
+                message = self.ondo._read_json(pending)
+                args = json.loads(message["details"])
+                edit(action, args)
+                message["details"] = json.dumps(args, sort_keys=True, separators=(",", ":"))
+                message["detailsHash"] = "0x" + self.ondo.keccak(message["details"].encode()).hex()
+                self.ondo._write_private(pending, message)
+                before = len(self.writes())
+                why = self.refused(self.run_cli, "confirm", "--key", key, "--signature", self.resign(pending))
+                self.assertIn("not what would be done", why)
+                self.assertEqual(len(self.writes()), before)
+
+    def test_a_stop_for_a_position_that_flipped_since_the_card_does_nothing(self):
+        key, card = self.prepared(("stops", "--market", "NVDA", "--stop-loss", "90"), 0)
+        self.fake.positions = [{"market": "NVDA-USD.P", "direction": "short", "netQuantity": "-5", "markPrice": "100"}]
+        why = self.refused(self.run_cli, "confirm", "--key", key, "--signature", self.sign(card))
+        self.assertIn("is now a short", why)
+        self.assertEqual(self.fake.posts("/v1/perps/stop_order"), [])
+
+    def test_every_action_still_carries_out_when_card_and_details_agree(self):
+        for i, (argv, action, rows) in enumerate(self.cards()):
+            with self.subTest(argv=argv):
+                self.reset()
+                key, card = self.prepared(argv, i)
+                out = self.run_cli("confirm", "--key", key, "--signature", self.sign(card))
+                self.assertNotIn("error", out)
+
+
 class AccountTest(OndoTest):
     def test_stops_attached_to_an_order_are_listed_with_the_open_orders(self):
         self.signed_in()
@@ -891,8 +1059,10 @@ class MoneyTest(OndoTest):
         out = self.ondo.withdraw(OWNER, "50", None, "k:withdraw")
         body = self.fake.posts("/v1/withdraw")[0][2]
         self.assertEqual(body["address"], self.ondo.checksum(OWNER))
-        self.assertEqual((body["network"], body["amount"], body["from"]), ("arbitrum", "50", {"id": "42", "wallet": "margin"}))
-        self.assertEqual(out["chainId"], 42161)
+        self.assertEqual((body["network"], body["amount"], body["from"]), ("ethereum", "50", {"id": "42", "wallet": "margin"}))
+        self.assertEqual(out["chainId"], 1)
+        # Ethereum is the only way out: Arbitrum is in Ondo's docs but not its API spec.
+        self.assertIn("not arbitrum", self.refused(self.ondo.withdraw, OWNER, "5", "arbitrum", "k:arb", False))
         self.assertEqual(self.fake.address_book[0]["label"], "Owner wallet")
 
     def test_the_same_key_never_withdraws_twice(self):
@@ -922,26 +1092,62 @@ class MoneyTest(OndoTest):
         self.assertEqual((plan["chainId"], plan["network"], plan["amountUsd"]), (1, "ethereum", 25.0))
         sent = self.fake.posts("/v1/provision_address")[0][2]
         self.assertEqual((sent["network"], sent["deposit_destination"]), ("ethereum", {"id": "42", "wallet": "margin"}))
+        listed = self.fake.posts("/v1/wallet/deposit_address/list")[0][2]
+        self.assertEqual(listed, {"coins": ["USDC"], "network": "ethereum",
+                                  "depositDestination": {"id": "42", "wallet": "margin"}})
         with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
             self.run_cli("deposit-plan", "--amount", "25", "--network", "arbitrum")
 
-    def test_a_deposit_address_for_another_chain_is_refused(self):
+    def test_a_deposit_plan_reuses_the_accounts_address_on_the_network(self):
         self.signed_in()
+        first = self.ondo.deposit_plan(OWNER, "25")["depositAddress"]
+        for _ in range(12):
+            self.assertEqual(self.ondo.deposit_plan(OWNER, "10")["depositAddress"], first)
+        self.assertEqual(len(self.fake.posts("/v1/provision_address")), 1)
+
+    def test_a_listed_address_wins_over_the_provision_answers_chain_label(self):
+        self.signed_in()
+        made = self.fake("POST", "/v1/provision_address", {"deposit_destination": {"id": "42", "wallet": "margin"}})
+        self.assertEqual(made["chain"], "avax-c-chain")
+        plan = self.ondo.deposit_plan(OWNER, "25")
+        self.assertEqual((plan["depositAddress"], plan["network"], plan["chainId"]), (made["address"], "ethereum", 1))
+
+    def test_only_a_row_for_this_network_account_and_margin_wallet_is_reused(self):
+        self.signed_in()
+        dest = {"id": "42", "wallet": "margin"}
+        self.fake.deposit_addresses = [
+            {"coin": "USDC", "network": "arbitrum", "address": "0x" + "01" * 20, "depositDestination": dest},
+            {"coin": "USDC", "network": "ethereum", "address": "0x" + "02" * 20, "depositDestination": {"id": "7", "wallet": "margin"}},
+            {"coin": "USDC", "network": "ethereum", "address": "0x" + "03" * 20, "depositDestination": {"id": "42", "wallet": "main"}},
+            {"coin": "USDC", "network": "ethereum", "address": "not-an-address", "depositDestination": dest},
+            {"coin": "USDC", "network": "ethereum", "address": "0x" + "04" * 20, "depositDestination": dest},
+        ]
+        self.assertEqual(self.ondo.deposit_plan(OWNER, "25")["depositAddress"], "0x" + "04" * 20)
+        self.assertEqual(self.fake.posts("/v1/provision_address"), [])
+
+    def test_no_listed_address_after_provisioning_is_refused_without_one(self):
+        self.signed_in()
+        real = self.fake
         self.ondo._http = lambda method, path, body=None, **kw: (
-            {"address": "0x" + "cd" * 20, "chain": "avax-c-chain"} if path == "/v1/provision_address"
-            else self.fake(method, path, body, **kw))
+            [] if path == "/v1/wallet/deposit_address/list" else real(method, path, body, **kw))
         why = self.refused(self.ondo.deposit_plan, OWNER, "25")
-        self.assertIn("avax-c-chain, not ethereum", why)
-        self.assertNotIn("0x" + "cd" * 20, why)
+        self.assertIn("lists no deposit address on ethereum", why)
+        self.assertNotIn("0x", why)
+        self.assertEqual(len(real.posts("/v1/provision_address")), 1)
 
     def test_a_deposit_address_is_asked_for_under_the_session_only(self):
         self.signed_in()
+        self.fake.calls.clear()
+        self.fake.auth.clear()
         self.ondo.deposit_plan(OWNER, "25")
-        self.assertEqual(self.fake.auth[-1], "session")
+        wallet_calls = [a for c, a in zip(self.fake.calls, self.fake.auth) if c[1] in
+                        ("/v1/provision_address", "/v1/wallet/deposit_address/list")]
+        self.assertEqual(wallet_calls, ["session"] * 3)
         self.lapse()
         self.fake.calls.clear()
         self.assertIn("run `login`", self.refused(self.ondo.deposit_plan, OWNER, "25"))
         self.assertEqual(self.fake.posts("/v1/provision_address"), [])
+        self.assertEqual(self.fake.posts("/v1/wallet/deposit_address/list"), [])
 
 
 if __name__ == "__main__":

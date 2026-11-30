@@ -78,7 +78,7 @@ helper only prepares an action; it carries it out when given their signature.
 3. [FIXED] Fund only when they ask for it, with their amount. Short for a trade: say
    how much more; fund only on their yes to that figure.
    Plan it, then send it in one card, straight to the plan's `depositAddress`, exactly,
-   and only on chain 1 (Ethereum):
+   on Ethereum only (chain 1; nothing else is credited):
 
    ```sh
    python3 ~/skills/ondoperps-xyz/scripts/ondo.py deposit-plan --amount <USDC>
@@ -138,20 +138,22 @@ helper only prepares an action; it carries it out when given their signature.
    the mark price reaches it; a fast market can lose more: say so.
 
 8. [FIXED] Withdraw only when asked. `withdraw` refuses past `withdrawableUsd` less
-   `withdrawalFeeUsd` (Ondo takes the fee on top) and says the most. Ondo pays out only on Arbitrum, so it
-   lands in their wallet there, then goes on to Base: a card each, said up front. Step 9:
+   `withdrawalFeeUsd` (on top; a big share of a small amount: say the total) and says the
+   most. Ondo pays out only on Ethereum: it lands in their wallet there, then goes to
+   Base: a card each, said up front. Step 9:
 
    ```sh
    python3 ~/skills/ondoperps-xyz/scripts/ondo.py withdraw --amount <USDC> --key <KEY>:withdraw
    ```
 
-   Only ever to the owner's own wallet. The first one needs a third card (that wallet as
-   Ondo's withdrawal address). Once `withdrawals` says `complete`, file this with no new
-   ask, for `confirm`'s `amountUsd`; not yet: when they
-   are back:
+   Only to the owner's own wallet; the first needs a third card (Ondo's withdrawal
+   address). At `complete` in `withdrawals`, bridge it home (Ethereum USDC to Base USDC),
+   no new ask, for `confirm`'s `amountUsd`; not yet: when they are back. A duty ending
+   its own job empties its wallet home instead (`references/duty.md`):
 
    ```sh
-   acp trade --token-in usdc --chain-in 42161 --amount-in <amountUsd> --token-out usdc --chain-out 8453 --idempotency-key <KEY>:home
+   acp trade --token-in usdc --chain-in 1 --amount-in <amountUsd> --token-out usdc --chain-out 8453 --idempotency-key <KEY>:home
+   bevo-wallet withdraw --wallet <label> --all --idempotency-key <KEY>:home
    ```
 
 9. [FIXED] The approval card. Steps 5 to 8 answer `needsApproval: true`: nothing has
@@ -171,11 +173,9 @@ helper only prepares an action; it carries it out when given their signature.
 
 ### Portfolio
 
-Butler's sync runs `scripts/portfolio.py [positions|orders|balances]
---address <WALLET>`, read-only, to fill the Platforms row. Its reads (`get_balances`,
-`get_positions`, `get_open_orders`, `to_portfolio`), an example, what `valueUsd` counts,
-the fields and the error codes: `references/account.md`. In chat, "my
-Ondo positions" is `account` (step 1), which is live.
+Butler's sync runs `scripts/portfolio.py [positions|orders|balances] --address <WALLET>`,
+read-only, for the Platforms row (fields and codes: `references/account.md`). In chat,
+"my Ondo positions" is `account` (step 1), which is live.
 
 ### Duty usage
 
@@ -217,7 +217,7 @@ quote, a new yes and a new key.
 ## Limits
 
 - **Cross margin only:** every position draws on the whole Ondo balance.
-- **USDC only**: in on Ethereum, out on Arbitrum; no spot.
+- **USDC only**: in and out on Ethereum; no spot.
 - **A card per action** in a chat, closes included. A duty signs with its own wallet, for
   its own Ondo account (`references/helper.md`); deleting the duty
   closes that account out by itself. Never on another member's word.

@@ -60,9 +60,11 @@ CHALLENGE_TTL = 270
 LOGIN_CHAIN = "1"
 TERMS_VERSION = 1
 PRIVACY_VERSION = 1
-CHAIN_IDS = {"arbitrum": 42161, "ethereum": 1}
-DEFAULT_NETWORK = "arbitrum"
-# Deposits go in on Ethereum only (2026-11-30): Ondo's docs disagree on Arbitrum.
+# USDC moves in and out on Ethereum only. Ondo's docs also name Arbitrum, but its API spec
+# lists no `arbitrum` for `withdraw` or `provision_address`, and only Ethereum has been run
+# for real both ways (2026-11-30); Solana withdrawals of USDC are switched off at Ondo.
+CHAIN_IDS = {"ethereum": 1}
+WITHDRAW_NETWORK = "ethereum"
 DEPOSIT_NETWORK = "ethereum"
 # How far past the best price an immediate order may fill, unless the owner names another.
 DEFAULT_SLIPPAGE_PCT = Decimal("0.5")
@@ -75,15 +77,32 @@ IN_DUTY = os.environ.get("BEVO_SESSION_ID", "").startswith("agent:main:bevo:duty
 # The card an approval is signed on is swept after 30 minutes.
 APPROVAL_TTL = 1800
 APPROVAL_CHAIN = 8453
-APPROVAL_DOMAIN = {"name": "Butler Ondo Perps", "version": "1", "chainId": APPROVAL_CHAIN}
+# The venue's name on every approval card. Fixed here, in the skill, and never taken from Ondo's
+# answers or the command line: bevo-server titles the card "{VENUE} · LONG 0.5 NVDA @ 5x".
+VENUE = "ondoperps.xyz"
+APPROVAL_DOMAIN = {"name": VENUE, "version": "1", "chainId": APPROVAL_CHAIN}
 # Butler's sign card wants a verifying contract that is none of the owner's own accounts. An
-# approval is checked here and never on a chain, so this names the skill, not a contract.
+# approval is checked here and never on a chain, so this names the skill, not a contract: 16
+# zero bytes, where no contract can be deployed, which is also how bevo-server tells it apart.
 APPROVAL_ADDRESS = "0x" + "0" * 32 + "4f6e646f"
-# Butler's sign card shows every field whole (at most 80 characters each), so the exact
-# action is bound by its hash and the card carries a one-line summary of it.
-APPROVAL_FIELDS = [("owner", "address"), ("action", "string"), ("summary", "string"), ("key", "string"),
-                   ("detailsHash", "bytes32"), ("deadline", "uint64")]
-SUMMARY_MAX = 80
+# bevo-server's `VenueAction` card shape: `action`, then that action's own fields, then the four
+# that bind it. Every field is shown whole on the card (at most 80 characters, 12 fields), and
+# `confirm` re-derives each one from the hashed details before anything is sent.
+APPROVAL_TYPE = "VenueAction"
+APPROVAL_ACTION_FIELDS = {
+    "open": ("market", "side", "size", "leverage", "price", "stopLoss", "takeProfit"),
+    "close": ("market", "size", "price"),
+    "set_stops": ("market", "side", "size", "stopLoss", "takeProfit"),
+    "clear_stops": ("market", "side"),
+    "cancel": ("market", "orderId"),
+    "cancel_orders": ("market", "count"),
+    "batch": ("count", "total"),
+    "twap": ("market", "side", "size", "leverage", "minutes", "priceLimit", "reduceOnly"),
+    "stop_twap": ("market", "side"),
+    "withdraw": ("amount", "to", "network"),
+}
+# The wallet is not a row: the signature itself recovers to it, and `confirm` checks that.
+APPROVAL_BINDING = (("key", "string"), ("detailsHash", "bytes32"), ("deadline", "uint64"))
 SCRATCH_DIR = "/tmp"
 
 
@@ -201,16 +220,32 @@ def recover(digest: bytes, signature: str) -> str:
     return _address_of_point(_add(_mul(s * r_inv % _N, (r, y)), _mul((-z * r_inv) % _N, _G)))
 
 
+def approval_fields(action):
+    if action not in APPROVAL_ACTION_FIELDS:
+        raise Refused(f"no approval card is defined for {action}; nothing was done")
+    return [("action", "string"), *((n, "address" if n == "to" else "string") for n in APPROVAL_ACTION_FIELDS[action]),
+            *APPROVAL_BINDING]
+
+
+def _encode_field(kind, value):
+    if kind == "string":
+        return keccak(str(value).encode())
+    if kind == "address":
+        return bytes(12) + bytes.fromhex(value[2:])
+    if kind == "bytes32":
+        return bytes.fromhex(value[2:])
+    return int(value).to_bytes(32, "big")
+
+
 def approval_digest(message, account) -> bytes:
-    """EIP-712 digest of an approval, as the owner's wallet signs it on the card. The domain's
-    verifying contract is the Ondo account the approval is for."""
+    """EIP-712 digest of an approval, as the owner's wallet signs it on the card. Its fields are
+    the ones its `action` has, in that order."""
     domain = keccak(keccak(b"EIP712Domain(string name,string version,uint256 chainId,address verifyingContract)")
                     + keccak(APPROVAL_DOMAIN["name"].encode()) + keccak(APPROVAL_DOMAIN["version"].encode())
                     + APPROVAL_CHAIN.to_bytes(32, "big") + bytes(12) + bytes.fromhex(account[2:]))
-    kind = keccak(("Approval(" + ",".join(f"{t} {n}" for n, t in APPROVAL_FIELDS) + ")").encode())
-    struct = keccak(kind + bytes(12) + bytes.fromhex(message["owner"][2:]) + keccak(message["action"].encode())
-                    + keccak(message["summary"].encode()) + keccak(message["key"].encode())
-                    + bytes.fromhex(message["detailsHash"][2:]) + int(message["deadline"]).to_bytes(32, "big"))
+    fields = approval_fields(message["action"])
+    kind = keccak((APPROVAL_TYPE + "(" + ",".join(f"{t} {n}" for n, t in fields) + ")").encode())
+    struct = keccak(kind + b"".join(_encode_field(t, message[n]) for n, t in fields))
     return keccak(b"\x19\x01" + domain + struct)
 
 
@@ -1064,9 +1099,50 @@ def _pending_file(client_id):
     return os.path.join(HOME, f"pending-{client_id}.json")
 
 
-def _summary(text):
-    text = " ".join(text.split())
-    return text if len(text) <= SUMMARY_MAX else text[:SUMMARY_MAX - 3].rstrip() + "..."
+def _opt(value):
+    return "" if value is None else str(value)
+
+
+def card_fields(action, args, owner):
+    """What the card shows for an action, built from its hashed details alone: `prepare` signs
+    these, and `confirm` builds them again from the details and refuses on any difference."""
+    if action == "open":
+        if args.get("limit") is None:
+            price = f"market, at worst {args['worst_price']}"
+        else:
+            price = (f"limit {args['limit']}" + (", now or cancelled" if args.get("ioc") else "")
+                     + (", post-only" if args.get("post_only") else ""))
+        return "open", {"market": args["symbol"], "side": args["direction"], "size": args["size"],
+                        "leverage": args["leverage"], "price": price, "stopLoss": _opt(args.get("stop_loss")),
+                        "takeProfit": _opt(args.get("take_profit"))}
+    if action == "close":
+        price = (f"limit {args['limit']}" if args.get("limit") is not None
+                 else f"market, within {args['slippage']}%")
+        return "close", {"market": args["symbol"], "size": args["size"], "price": price}
+    if action == "stops":
+        if args.get("clear"):
+            return "clear_stops", {"market": args["symbol"], "side": args["direction"]}
+        return "set_stops", {"market": args["symbol"], "side": args["direction"],
+                             "size": _opt(args.get("quantity")) or "all", "stopLoss": _opt(args.get("stop_loss")),
+                             "takeProfit": _opt(args.get("take_profit"))}
+    if action == "cancel":
+        return "cancel", {"market": args["market"], "orderId": args["order_id"]}
+    if action == "cancel_many":
+        return "cancel_orders", {"market": args.get("market") or "all markets", "count": str(len(args["order_ids"]))}
+    if action == "batch":
+        total = sum((D(o["size"]) * D(o["worst_price"] if o.get("limit") is None else o["limit"])
+                     for o in args["orders"]), Decimal(0))
+        return "batch", {"count": str(len(args["orders"])), "total": _money(total)}
+    if action == "twap":
+        return "twap", {"market": args["symbol"], "side": args["direction"], "size": args["size"],
+                        "leverage": "" if args.get("reduce_only") else _opt(args.get("leverage")),
+                        "minutes": args["minutes"], "priceLimit": args["price_limit"],
+                        "reduceOnly": "yes" if args.get("reduce_only") else "no"}
+    if action == "twap_cancel":
+        return "stop_twap", {"market": args["market"], "side": args["side"]}
+    if action == "withdraw":
+        return "withdraw", {"amount": f"{args['amount']} USDC", "to": checksum(owner), "network": args["network"]}
+    raise Refused(f"no approval card is defined for {action}; nothing was done")
 
 
 def prepare(owner, action, args, key, purpose, reading):
@@ -1075,16 +1151,21 @@ def prepare(owner, action, args, key, purpose, reading):
     client_id = _client_id(key)
     account = APPROVAL_ADDRESS
     details = json.dumps(args, sort_keys=True, separators=(",", ":"))
-    message = {"owner": owner, "action": action, "summary": _summary(purpose), "key": client_id,
+    shown, fields = card_fields(action, args, owner)
+    too_long = [n for n, v in fields.items() if len(v) > 80]
+    if too_long:
+        raise Refused(f"the card cannot show {', '.join(too_long)} whole; nothing was prepared")
+    message = {"action": shown, **fields, "key": client_id,
                "detailsHash": "0x" + keccak(details.encode()).hex(), "deadline": int(time.time()) + APPROVAL_TTL}
     reading = {label: value if len(value) <= 80 else value[:77] + "..." for label, value in reading.items()}
     typed = {"domain": {**APPROVAL_DOMAIN, "verifyingContract": checksum(account)},
              "types": {"EIP712Domain": [{"name": "name", "type": "string"}, {"name": "version", "type": "string"},
                                         {"name": "chainId", "type": "uint256"},
                                         {"name": "verifyingContract", "type": "address"}],
-                       "Approval": [{"name": n, "type": t} for n, t in APPROVAL_FIELDS]},
-             "primaryType": "Approval", "message": {**message, "deadline": str(message["deadline"])}}
-    _write_private(_pending_file(client_id), {**message, "details": details, "account": account})
+                       APPROVAL_TYPE: [{"name": n, "type": t} for n, t in approval_fields(shown)]},
+             "primaryType": APPROVAL_TYPE, "message": {**message, "deadline": str(message["deadline"])}}
+    _write_private(_pending_file(client_id),
+                   {**message, "owner": owner, "details": details, "account": account, "do": action})
     paths = {}
     for kind, obj in (("typed", typed), ("reading", reading)):
         paths[kind] = os.path.join(SCRATCH_DIR, f"ondo-{secrets.token_hex(4)}-{kind}.json")
@@ -1124,7 +1205,14 @@ def confirm(owner, key, signature):
     if not bound or signer != owner or message.get("account") != APPROVAL_ADDRESS:
         raise Refused("the signature is not this wallet's over this exact action; nothing was done")
     args = json.loads(details)
-    action = message["action"]
+    action = message.get("do")
+    try:
+        shown, fields = card_fields(action, args, owner)
+    except (KeyError, TypeError, ValueError, ArithmeticError):
+        shown, fields = None, {}
+    if shown != message["action"] or any(message.get(n) != v for n, v in fields.items()):
+        raise Refused("what the card showed is not what would be done; nothing was done. Prepare it again and file "
+                      "a new card")
     if action == "twap":
         # A TWAP carries no id of ours at Ondo, so one sent and not recorded is never sent again.
         if message.get("sentAt"):
@@ -1261,23 +1349,17 @@ def open_position(owner, symbol, direction, size, leverage, worst_price, limit, 
     stops = _stops(side, price if not immediate else best, pair, stop_loss, take_profit)
 
     if not place:
-        label = f"{direction} {_text(qty)} {name} on Ondo Perps"
-        reading = {"Opens": label, "Position": f"about {_money(qty * price)}, at {lev}x leverage",
+        reading = {"Position": f"about {_money(qty * price)}, at {lev}x leverage",
                    "Your money behind it": f"about {_money(qty * price / lev)}, and it can lose more",
                    "Fills": (f"now at {_text(price)} or better; what does not fill at once is cancelled" if ioc
                              else f"now at {_text(price)} or better, or not at all" if immediate
                              else f"now, at {_text(price)} or better: the market is already there" if gap >= 0
                              else f"when the price reaches {_text(price)}; rests until then")}
-        if "stop_loss" in stops:
-            reading["Stop loss"] = _text(stops["stop_loss"])
-        if "take_profit" in stops:
-            reading["Take profit"] = _text(stops["take_profit"])
         reading["At risk"] = "your whole Ondo balance backs every position"
         args = {"symbol": name, "direction": direction, "size": _text(qty), "leverage": str(lev),
                 "worst_price": _text(price) if limit is None else None, "limit": None if limit is None else _text(price),
                 "post_only": bool(post_only), "stop_loss": stop_loss, "take_profit": take_profit, "ioc": bool(ioc)}
-        return prepare(owner, "open", args, key,
-                       f"Open a {label}: about {_money(qty * price)} at {lev}x", reading)
+        return prepare(owner, "open", args, key, f"You asked to open this {direction} on Ondo Perps", reading)
 
     current = call(owner, "GET", f"/v1/perps/leverage?market={urllib.parse.quote(name)}") or []
     if not any(row.get("market") == name and D(row.get("leverage") or 0) == lev for row in current):
@@ -1339,10 +1421,10 @@ def close_position(owner, symbol, size, slippage, key, place=True, limit=None, p
     slip = _slippage(slippage)
     price = _bound(side, levels[0][0], slip, price_step)
     if not place:
-        label = f"{_text(qty)} of the {_text(have)} {name} {held['direction']} on Ondo Perps"
         return prepare(owner, "close", {"symbol": name, "size": _text(qty), "slippage": _text(slip)}, key,
-                       f"Close {label}",
-                       {"Closes": label, "Fills": f"now, within {_text(slip)}% of the market price, or not at all",
+                       f"You asked to close {'all' if qty == have else 'part'} of your {name} {held['direction']}",
+                       {"Position now": f"{_text(have)} {name} {held['direction']}",
+                        "Fills": f"now, within {_text(slip)}% of the market price, or not at all",
                         "Market now": f"about {_text(levels[0][0])}", "Can only": "shrink the position, never flip it"})
     body = {"market": name, "side": side, "type": "limit", "price": _text(price), "size": _text(qty),
             "timeInForce": "IOC", "reduceOnly": True, "clientOrderId": client_id}
@@ -1371,13 +1453,13 @@ def _close_at(owner, pair, held, have, qty, side, levels, limit, client_id, key,
     if gap > MAX_SLIPPAGE_PCT:
         raise Refused(f"a close at {_text(price)} is {_text(round(gap, 1))}% through the market ({_text(best)}) and "
                       "would fill at once, far from it. Nothing was sent: check the price with the owner")
-    label = f"{_text(qty)} of the {_text(have)} {name} {held['direction']} on Ondo Perps"
     if not place:
         fills = (f"now, at {_text(price)} or better: the market is already there" if gap >= 0
                  else f"when the price reaches {_text(price)}; rests until then")
         return prepare(owner, "close", {"symbol": name, "size": _text(qty), "slippage": None, "limit": _text(price)},
-                       key, f"Close {label} at {_text(price)}",
-                       {"Closes": label, "At": f"{_text(price)} or better", "Fills": fills,
+                       key, f"You asked to close {'all' if qty == have else 'part'} of your {name} {held['direction']} "
+                       "at your price",
+                       {"Position now": f"{_text(have)} {name} {held['direction']}", "Fills": fills,
                         "Market now": f"about {_text(best)}", "Can only": "shrink the position, never flip it"})
     body = {"market": name, "side": side, "type": "limit", "price": _text(price), "size": _text(qty),
             "timeInForce": "GTC", "reduceOnly": True, "clientOrderId": client_id}
@@ -1434,33 +1516,38 @@ def cancel_prepare(owner, order_id, key):
     if found.get("triggerPrice") is not None:
         what = (f"{'stop loss' if found.get('stopType') == 'stopLoss' else 'take profit'} on {found['market']} "
                 f"at {_text(D(str(found['triggerPrice'])))}")
-        return prepare(owner, "cancel", {"order_id": order_id}, key, f"Cancel the {what} on Ondo Perps",
+        return prepare(owner, "cancel", {"order_id": order_id, "market": found["market"]}, key,
+                       f"You asked to cancel the {what}",
                        {"Cancels": f"the {what}", "Position": "stays open, without it"})
     what = f"{found['side']} {_text(D(found['size']))} {found['market']} at {_text(D(found['price'] or 0))}"
-    return prepare(owner, "cancel", {"order_id": order_id}, key, f"Cancel the resting order to {what} on Ondo Perps",
+    return prepare(owner, "cancel", {"order_id": order_id, "market": found["market"]}, key,
+                   f"You asked to cancel the order to {what}",
                    {"Cancels": f"the order to {what}", "Already filled": f"{_text(D(found['filledSize']))} stays filled"})
 
 
-def set_stops(owner, symbol, stop_loss, take_profit, clear, key=None, place=True, quantity=None, percent=None):
+def set_stops(owner, symbol, stop_loss, take_profit, clear, key=None, place=True, quantity=None, percent=None,
+              direction=None):
     pair = _pair(symbol)
     name = pair["market"]
     held = next((p for p in _positions(owner) if p["market"] == name), None)
     if not held:
         raise Refused(f"there is no open {name} position to protect")
+    if direction is not None and held["direction"] != direction:
+        raise Refused(f"the card was for the {name} {direction}, and the position is now a {held['direction']}; "
+                      "nothing was done")
     if percent is not None:
         if quantity is not None:
             raise Refused("give --quantity or --percent, not both")
         quantity = _text(_percent_part(abs(D(held["netQuantity"])), percent, D(pair["baseIncrement"]), name))
     args = {"symbol": name, "stop_loss": stop_loss, "take_profit": take_profit, "clear": bool(clear),
-            "quantity": quantity}
+            "quantity": quantity, "direction": held["direction"]}
     on = f"the {name} {held['direction']} on Ondo Perps"
     if clear:
         if stop_loss is not None or take_profit is not None:
             raise Refused("--clear removes both; give it alone")
         if not place:
-            return prepare(owner, "stops", args, key, f"Remove the stop loss and take profit from {on}",
-                           {"Removes": f"the stop loss and take profit on {on}",
-                            "After it": "nothing closes this position by itself"})
+            return prepare(owner, "stops", args, key, f"You asked to remove the stops on your {name} {held['direction']}",
+                           {"After it": "nothing closes this position by itself"})
         call(owner, "DELETE", f"/v1/perps/stop_order?market={urllib.parse.quote(name)}")
         return {"market": name, "stopLoss": None, "takeProfit": None}
     if stop_loss is None and take_profit is None:
@@ -1479,13 +1566,11 @@ def set_stops(owner, symbol, stop_loss, take_profit, clear, key=None, place=True
             part = None
     how_much = "all of it" if part is None else f"{_text(part)} of it"
     if not place:
-        reading = {"Sets on": on}
-        if "stop_loss" in stops:
-            reading["Stop loss"] = f"closes {how_much} at the market once it reaches {_text(stops['stop_loss'])}"
-        if "take_profit" in stops:
-            reading["Take profit"] = f"closes {how_much} at the market once it reaches {_text(stops['take_profit'])}"
-        reading["Mark price now"] = _text(D(held["markPrice"]))
-        return prepare(owner, "stops", args, key, f"Set a stop on {on}", reading)
+        reading = {"How it works": f"each closes {how_much} at the market once the mark price reaches it",
+                   "Mark price now": _text(D(held["markPrice"])),
+                   "A fast market": "can close it past the stop price"}
+        return prepare(owner, "stops", args, key, f"You asked for this stop on your {name} {held['direction']}",
+                       reading)
     result = {}
     for kind, api_type in (("stop_loss", "stopLoss"), ("take_profit", "takeProfit")):
         if kind in stops:
@@ -1539,14 +1624,14 @@ def cancel_many(owner, everything, market, order_ids, key, place=True):
             return {"done": True, "cancelled": [], "note": "there is no resting order to cancel"}
         ids = [o["orderId"] for o in chosen]
         where = f" on {name}" if name else ""
-        reading = {"Cancels": f"{len(ids)} resting order{'s' if len(ids) > 1 else ''}{where}"}
+        reading = {}
         for i, o in enumerate(chosen[:6], 1):
             reading[f"Order {i}"] = _order_line(o)
         if len(chosen) > 6:
             reading["And"] = f"{len(chosen) - 6} more"
         reading["Already filled"] = "stays filled; positions are not closed"
         return prepare(owner, "cancel_many", {"everything": bool(everything), "market": name, "order_ids": ids}, key,
-                       f"Cancel {len(ids)} resting order{'s' if len(ids) > 1 else ''}{where} on Ondo Perps", reading)
+                       f"You asked to cancel {'this order' if len(ids) == 1 else 'these orders'}", reading)
     done, failed = [], []
     for start in range(0, len(ids), CANCEL_BATCH_MAX):
         chunk = ids[start:start + CANCEL_BATCH_MAX]
@@ -1638,7 +1723,7 @@ def batch_open(owner, orders, key, place=True):
         if len(rows) < 8:
             rows["At risk"] = "your whole Ondo balance backs every position"
         return prepare(owner, "batch", {"orders": orders}, key,
-                       f"Place {len(bodies)} orders on Ondo Perps: about {_money(total)} in all", rows)
+                       f"You asked for these {len(bodies)} orders on Ondo Perps", rows)
     for name, lev in leverage.items():
         current = call(owner, "GET", f"/v1/perps/leverage?market={urllib.parse.quote(name)}") or []
         if not any(r.get("market") == name and D(r.get("leverage") or 0) == lev for r in current):
@@ -1699,19 +1784,18 @@ def twap(owner, symbol, direction, size, minutes, every, price_limit, leverage, 
         raise Refused(f"the price limit {_text(limit)} is already past the market ({_text(best)}): no child order "
                       "would fill now. Nothing was sent")
     if not place:
-        what = "Closes" if reduce_only else "Opens"
-        reading = {what: f"{direction} {_text(qty)} {name} on Ondo Perps, bit by bit",
-                   "Over": f"{running // 60} minutes: {children} orders, one every {every} seconds",
+        what = "close" if reduce_only else "open"
+        reading = {"Over": f"{running // 60} minutes: {children} orders, one every {every} seconds",
                    "Each": "fills at the market when it is placed",
                    "Price limit": f"no child order {'above' if side == 'buy' else 'below'} {_text(limit)}",
                    "Market now": f"about {_text(best)}, about {_money(qty * best)} in all"}
         if lev:
-            reading["Leverage"] = f"{lev}x; your whole Ondo balance backs every position"
+            reading["At risk"] = "your whole Ondo balance backs every position"
         reading["Stopping it"] = "cancel any time; what already filled stays"
         args = {"symbol": name, "direction": direction, "size": _text(qty), "minutes": str(D(minutes, "--minutes")),
                 "every": str(every), "price_limit": _text(limit), "leverage": leverage, "reduce_only": bool(reduce_only)}
         return prepare(owner, "twap", args, key,
-                       f"{what} {direction} {_text(qty)} {name} over {running // 60} minutes on Ondo Perps", reading)
+                       f"You asked to {what} this bit by bit", reading)
     if lev is not None:
         current = call(owner, "GET", f"/v1/perps/leverage?market={urllib.parse.quote(name)}") or []
         if not any(r.get("market") == name and D(r.get("leverage") or 0) == lev for r in current):
@@ -1736,8 +1820,8 @@ def twap_cancel(owner, twap_id, key, place=True):
         t = twap_status(owner, twap_id)
         if t.get("status") != "running":
             return {**t, "note": "it is not running: there is nothing to cancel"}
-        return prepare(owner, "twap_cancel", {"twap_id": twap_id}, key,
-                       f"Stop the {t['side']} TWAP on {t['market']} on Ondo Perps",
+        return prepare(owner, "twap_cancel", {"twap_id": twap_id, "market": t["market"], "side": t["side"]}, key,
+                       "You asked to stop this TWAP",
                        {"Stops": f"the {t['side']} of {_text(D(t['totalSize'] or 0))} {t['market']} placed bit by bit",
                         "Filled so far": f"{_text(D(t['filledSize'] or 0))}, which stays"})
     call(owner, "DELETE", f"/v1/perps/twap/order/{urllib.parse.quote(twap_id)}")
@@ -1765,7 +1849,7 @@ def fills(owner, symbol, limit):
 
 def _network(name):
     _, networks = _pairs()
-    name = (name or DEFAULT_NETWORK).lower()
+    name = (name or WITHDRAW_NETWORK).lower()
     if name not in CHAIN_IDS or (networks and name not in networks):
         usable = [n for n in networks if n in CHAIN_IDS] or sorted(CHAIN_IDS)
         raise Refused(f"Ondo takes USDC on {' or '.join(usable)}, not {name}")
@@ -1779,25 +1863,40 @@ def _account_id(owner):
     return account_id
 
 
+def _listed_deposit_address(owner, net, account_id):
+    rows = call(owner, "POST", "/v1/wallet/deposit_address/list",
+                {"coins": ["USDC"], "network": net, "depositDestination": {"id": account_id, "wallet": "margin"}},
+                session_only=True) or []
+    for row in rows if isinstance(rows, list) else []:
+        dest = row.get("depositDestination") or {}
+        address = str(row.get("address") or "")
+        if (row.get("network") == net and str(row.get("coin") or "").upper() == "USDC"
+                and str(dest.get("id")) == account_id and dest.get("wallet") == "margin"
+                and re.fullmatch(r"0x[0-9a-fA-F]{40}", address)):
+            return address
+    return None
+
+
 def deposit_plan(owner, amount):
     usdc = _positive(amount, "--amount")
     if usdc != round(usdc, 2):
         raise Refused("give --amount in dollars and cents")
     net = _network(DEPOSIT_NETWORK)
-    # Session only, like the address book and withdraw: the trade-only key has no transfer scope.
-    got = call(owner, "POST", "/v1/provision_address",
-               {"network": net, "symbol": "USDC", "deposit_destination": {"id": _account_id(owner), "wallet": "margin"}},
-               session_only=True)
-    address = str(got.get("address") or "")
-    if not re.fullmatch(r"0x[0-9a-fA-F]{40}", address):
-        raise Refused("Ondo gave no deposit address; nothing can be sent")
-    # Production has answered "avax-c-chain" whatever network was asked for; USDC sent on
-    # another chain to that address may never be credited.
-    chain = str(got.get("chain") or "")
-    if chain != net:
-        raise Refused(f"Ondo gave a deposit address for {chain or 'an unnamed chain'}, not {net}; nothing can be "
-                      "sent to it. Do not send USDC to it or try another network: tell the owner funding is "
-                      "unavailable until Ondo fixes its deposit address")
+    account_id = _account_id(owner)
+    # Every provision_address call makes a new address and Ondo caps an account at 10
+    # (deposit_address_limit_reached), so the account's address on this network is reused.
+    # Ondo's list is the authority on which network an address is credited on: production's
+    # provision answer has named "avax-c-chain" for an address the list files under ethereum,
+    # arbitrum and avalanche alike. Session only: the trade-only key has no transfer scope.
+    address = _listed_deposit_address(owner, net, account_id)
+    if not address:
+        call(owner, "POST", "/v1/provision_address",
+             {"network": net, "symbol": "USDC", "deposit_destination": {"id": account_id, "wallet": "margin"}},
+             session_only=True)
+        address = _listed_deposit_address(owner, net, account_id)
+    if not address:
+        raise Refused(f"Ondo lists no deposit address on {net} for this account; nothing can be sent. Do not send "
+                      "USDC anywhere or try another network: tell the owner funding is unavailable for now")
     return {"depositAddress": address, "network": net, "chainId": CHAIN_IDS[net], "token": "usdc",
             "amountUsd": float(usdc),
             "note": f"only USDC sent on {net} (chain {CHAIN_IDS[net]}) to this address is credited; it shows in "
@@ -1806,7 +1905,9 @@ def deposit_plan(owner, amount):
 
 def deposits(owner):
     rows = [{"amount": _f(d.get("size")), "coin": d.get("coin"), "status": d.get("status"), "time": d.get("time"),
-             "chainId": d.get("chainId"), "confirmations": f"{d.get('currentConfirmations')}/{d.get('requiredConfirmations')}",
+             "chainId": d.get("chainId"),
+             "confirmations": (f"{d['currentConfirmations']}/{d['requiredConfirmations']}"
+                               if d.get("requiredConfirmations") is not None else None),
              "txid": d.get("txid")} for d in call(owner, "GET", "/v1/wallet/deposits") or []]
     return {"count": len(rows), "deposits": rows[:20]}
 
@@ -1894,13 +1995,11 @@ def withdraw(owner, amount, network, key, place=True):
                       f"free and Ondo takes its {_money(fee)} fee on top. Anything else backs open positions or is "
                       "unrealised profit")
     if not place:
-        reading = {"Withdraws": f"{_text(usdc)} USDC from your Ondo Perps account",
-                   "Goes to": f"your own wallet {checksum(owner)[:8]}... on {net}",
-                   "Ondo's fee": f"{_money(fee)}, on top of the amount"}
+        reading = {"Ondo's fee": f"{_money(fee)}, on top of the amount"}
         if not _is_withdrawal_address(owner):
             reading["First withdrawal"] = "one more signature makes this wallet the withdrawal address"
         return prepare(owner, "withdraw", {"amount": _text(usdc), "network": net}, key,
-                       f"Withdraw {_text(usdc)} USDC from Ondo Perps to your own wallet on {net}", reading)
+                       f"You asked to take {_text(usdc)} USDC out of Ondo Perps", reading)
     ready = _ensure_withdrawal_address(owner)
     if ready is not True:
         return ready
@@ -1922,8 +2021,19 @@ def withdraw(owner, amount, network, key, place=True):
                     "`withdrawals` shows when"}
 
 
+# Ondo's list answers WITHDRAWAL_PENDING / WITHDRAWAL_SUCCESS (seen 2026-11-30), its withdraw call
+# pending / complete / failure, and deposits pending / confirmed: one word for each outcome.
+TRANSFER_STATUS = {"success": "complete", "completed": "complete", "failure": "failed", "canceled": "cancelled"}
+
+
+def transfer_status(raw):
+    word = re.sub(r"^(withdrawal|deposit)_", "", str(raw or "").strip().lower())
+    return TRANSFER_STATUS.get(word, word)
+
+
 def withdrawals(owner):
-    rows = [{"amount": _f(w.get("size")), "coin": w.get("coin"), "status": w.get("status"), "time": w.get("time"),
+    rows = [{"amount": _f(w.get("size")), "coin": w.get("coin"), "status": transfer_status(w.get("status")),
+             "time": w.get("time"),
              "chainId": w.get("chainId"), "to": w.get("address"), "feeUsd": _f(w.get("usdFee")), "txid": w.get("txid"),
              "withdrawalId": w.get("withdrawal_id")} for w in call(owner, "GET", "/v1/wallet/withdrawals") or []]
     return {"count": len(rows), "withdrawals": rows[:20]}
@@ -2020,7 +2130,6 @@ def main(argv):
     owned("deposit-plan").add_argument("--amount", required=True)
     wd = owned("withdraw")
     wd.add_argument("--amount", required=True)
-    wd.add_argument("--network", help="arbitrum (default) or ethereum")
     wd.add_argument("--key", required=True)
     a = p.parse_args(argv)
 
@@ -2097,7 +2206,7 @@ def _run(a, owner):
     if a.cmd == "deposits":
         return deposits(owner)
     if a.cmd == "withdraw":
-        return withdraw(owner, a.amount, a.network, a.key, place=False)
+        return withdraw(owner, a.amount, None, a.key, place=False)
     if a.cmd == "withdrawals":
         return withdrawals(owner)
     raise Refused(f"unknown command {a.cmd}")

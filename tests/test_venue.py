@@ -135,6 +135,18 @@ class PrecheckTest(VenueTest):
         _, got = self.cli("precheck")
         self.assertEqual((got["inTransitUsd"], self.empty(got)), (25.0, False))
 
+    def test_a_withdrawal_ondo_reports_done_is_not_in_transit(self):
+        # Ondo's list says WITHDRAWAL_SUCCESS once the money has left (seen 2026-11-30): a finished
+        # withdrawal must never hold a duty's delete up as "in transit" for good.
+        self.account()
+        self.fake.withdrawal_rows = [{"size": "1", "status": "WITHDRAWAL_SUCCESS"},
+                                     {"size": "2", "status": "WITHDRAWAL_FAILURE"}]
+        _, got = self.cli("precheck")
+        self.assertEqual((got["inTransitUsd"], self.empty(got)), (0.0, True))
+        self.assertEqual([ondo.transfer_status(s) for s in ("WITHDRAWAL_SUCCESS", "WITHDRAWAL_PENDING", "confirmed",
+                                                             "failure", "DEPOSIT_PENDING")],
+                         ["complete", "pending", "confirmed", "failed", "pending"])
+
     def test_less_than_ondo_s_fee_is_held_and_does_not_block(self):
         self.account()
         self.cash("0.60")
@@ -164,7 +176,7 @@ class WithdrawTest(VenueTest):
         close = next(b for _, p, b in self.fake.calls if p == "/v1/perps/orders" and b)
         self.assertEqual((close["side"], close["size"], close["reduceOnly"]), ("sell", "5", True))
         sent = self.fake.posts("/v1/withdraw")[0][2]
-        self.assertEqual((sent["amount"], sent["address"].lower(), sent["network"]), ("249", DUTY, "arbitrum"))
+        self.assertEqual((sent["amount"], sent["address"].lower(), sent["network"]), ("249", DUTY, "ethereum"))
         self.assertEqual([r["key"] for r in got["moved"]], ["NVDA-USD.P"])
         self.assertEqual([(r["key"], r["valueUsd"]) for r in got["pending"]], [("cash", 249.0)])
 

@@ -12,7 +12,12 @@ A long or short with no venue named stays `acp trade`.
   through `acp wallet sign-message`, after the helper has checked each message.
 - **Every action waits for an approval card** in a chat: the helper prepares it, the owner
   signs it through `acp wallet sign-typed-data`, and `confirm` carries out only what that
-  signature covers. The card names a fixed verifying contract (`APPROVAL_ADDRESS`).
+  signature covers. The card is a `VenueAction` for `ondoperps.xyz` (a name fixed in the
+  helper) with one signed row per fact of the action (market, side, size, price, amount,
+  …) plus a reference, the action's hash and a deadline, so Butler can title it
+  ("ondoperps.xyz · LONG 0.5 NVDA @ 5x"). `confirm` rebuilds every row from the hashed
+  action and does nothing if one differs. The card's reading adds only what the rows do
+  not say, and its *why* is the owner's ask.
 - **Sign-in:** `status` (`open-account`, `login`, `ready`), then `login --accept-terms`,
   which files the sign-in card and finishes when run again. Ondo's day-long session and a
   trade-only API key (no transfer scope) are kept in the Butler's vault as the venue
@@ -28,20 +33,27 @@ A long or short with no venue named stays `acp trade`.
   `account`, `fills`, `order`, `deposits`, `withdrawals`. A balance reply has a set shape
   (`references/account.md`), and risk is said as where Ondo liquidates the position
   (`liquidation_line`), never as dollars the owner could lose.
-- **Funding:** `deposit-plan` asks Ondo for the account's deposit address on Ethereum
-  (chain 1) under the session, then one `acp trade --chain-out 1 --recipient` card sends the
-  USDC there. It waits for the owner's yes to the amount. The helper refuses an address
-  Ondo gives for any other chain and does not print it.
-- **Withdrawing:** to the owner's own wallet only. It lands on Arbitrum, and the move home to
-  Base is filed as soon as it is complete. The first withdrawal also needs the wallet made
-  the account's withdrawal address, a card that is said up front.
+- **Funding:** `deposit-plan` gives the account's deposit address on Ethereum (chain 1),
+  under the session: the one Ondo already lists for the account on Ethereum, and a new one
+  only when there is none (Ondo allows 10 per account). Then one
+  `acp trade --chain-out 1 --recipient` card sends the USDC there. It waits for the owner's
+  yes to the amount. With no address listed on Ethereum it refuses and prints none.
+- **Withdrawing:** to the owner's own wallet on Ethereum only (Arbitrum is in Ondo's docs
+  but not its API spec; Ondo has USDC withdrawals on Solana switched off). Once it is
+  `complete`, `acp trade` bridges it from Ethereum USDC to Base USDC. The first withdrawal
+  also needs the wallet made the account's withdrawal address, a card that is said up
+  front. Ondo's fee comes on top of the amount. `withdrawals` and the venue precheck read
+  Ondo's `WITHDRAWAL_SUCCESS` as `complete`, so a finished withdrawal is never counted as
+  in transit.
 - **Duties** (`references/duty.md`): a duty acts only for its own wallet's Ondo account.
   Where the owner set it to sign by itself, it signs in, signs in again when the session
   lapses, and approves its own actions in the one command; otherwise the card goes to the
-  owner.
+  owner. A duty that ends its own job withdraws from Ondo to its wallet on Ethereum, then
+  brings everything the wallet holds home to the owner's main wallet with
+  `bevo-wallet withdraw --all` (one card the owner approves; gas is sponsored).
 - **`scripts/venue.py`** (`metadata.butler.venue`, id `ondo-perps`): `precheck` reports what a
   duty wallet's account holds, and `withdraw --all|--cash` cancels its orders, closes its
-  positions and withdraws its cash to that same wallet on Arbitrum. A duty's Solana wallet
+  positions and withdraws its cash to that same wallet on Ethereum. A duty's Solana wallet
   answers empty.
 - **`scripts/portfolio.py`** (`metadata.butler.portfolio`): the read-only account read
   (`portfolio/v1`) for the Platforms row, under the wallet's session in the vault.

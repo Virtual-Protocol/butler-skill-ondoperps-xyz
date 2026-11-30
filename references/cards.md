@@ -7,18 +7,32 @@ What each card shows, what is recorded, and what the helper's own answers mean.
 Every card is signed by the wallet the Ondo account belongs to, and the helper writes it
 from the action itself, never from the chat. Two kinds:
 
-- **One of Ondo's own messages** (`acp wallet sign-message`): its sign-in, and making the
-  wallet its account's withdrawal address. The card shows the message whole, with a one-line
-  `purpose`: *Open your Ondo Perps account and accept its terms*, *Sign Butler in to your
-  Ondo Perps account*, *Make this wallet the only place its Ondo withdrawals go*.
-- **The approval of one action** (`acp wallet sign-typed-data`): a `purpose` line and up to
-  eight `reading` rows.
+- **One of Ondo's own messages** (`acp wallet sign-message`), shown whole:
+  - its sign-in: *Sign in to app.ondoperps.xyz as Butler on Ethereum*;
+  - making the wallet its account's withdrawal address: *app.ondoperps.xyz · Make this
+    wallet your withdrawal address* (Request: *Add a withdrawal address*). Another address
+    in the message is named in the title instead of "this wallet"; the helper never files one.
+- **The approval of one action** (`acp wallet sign-typed-data`): a `VenueAction` for
+  `ondoperps.xyz`. Butler titles it from the signed rows, in the owner's language, the
+  venue first:
 
-  | Card | `reading` rows |
-  | --- | --- |
-  | An order | `Opens`, `Position`, `Your money behind it`, `Fills`, `Stop loss`, `At risk` |
-  | A close | `Closes`, `Fills`, `Market now` |
-  | A withdrawal | `Withdraws`, `Goes to`, `Ondo's fee`, and `First withdrawal` when one more signature is needed for the withdrawal address |
+  | Action | Title | Signed rows |
+  | --- | --- | --- |
+  | Open | *ondoperps.xyz · LONG 0.5 NVDA @ 5x · limit 150 · SL 140* | Market, Side, Size, Leverage, Price, Stop loss, Take profit |
+  | Close | *ondoperps.xyz · CLOSE 0.5 NVDA* (`· limit P` at a price) | Market, Size, Price |
+  | Stops | *ondoperps.xyz · Set SL 140 on NVDA LONG*, or *Remove SL and TP on NVDA LONG* | Market, Side, Size, Stop loss, Take profit |
+  | Cancel | *ondoperps.xyz · Cancel a NVDA order*, *Cancel 3 NVDA orders*, *Cancel all 5 orders* | Market, Order or Orders |
+  | Batch | *ondoperps.xyz · 3 orders, about $1,150.00* | Orders, Total |
+  | TWAP | *ondoperps.xyz · TWAP LONG 1.5 NVDA @ 3x over 30 min*, *Stop NVDA TWAP* | Market, Side, Size, Leverage, Minutes, Price limit, Reduce only |
+  | Withdraw | *ondoperps.xyz · Withdraw 25 USDC to your wallet on Ethereum* | Amount, To, Network |
+
+  Every card also signs a Reference (the key), an Order hash (of the exact action) and a
+  Valid until, shown last. `confirm` rebuilds each signed row from the hashed action and
+  does nothing if one differs.
+
+  Below the rows, `reading` adds only what the signed rows do not say (what the position
+  is worth, how it fills, Ondo's fee, what is at risk), and the card's *why* is the ask
+  ("You asked to take 25 USDC out of Ondo Perps").
 
 In a duty whose wallet signs by itself, the same signatures are made with no card.
 

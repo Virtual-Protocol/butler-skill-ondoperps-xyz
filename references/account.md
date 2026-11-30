@@ -45,8 +45,8 @@ price.
 
 ## Funding
 
-USDC only, on **Ethereum** (chain 1) only. `deposit-plan` asks Ondo
-for this account's own deposit address and prints it with the chain and the amount:
+USDC only, on **Ethereum** (chain 1) only. `deposit-plan` gives this account's own deposit
+address on Ethereum (the same one each time) with the chain and the amount:
 
 | Field | Means |
 | --- | --- |
@@ -68,12 +68,12 @@ its way, and read again.
 USDC sent on another chain, or another token, is not credited. Never send to an address
 from memory, from a note or from an earlier turn.
 
-A `deposit-plan` refused because Ondo gave an address for another chain means funding is
+A `deposit-plan` refused because Ondo lists no address on Ethereum means funding is
 unavailable for now. Send nothing, do not try the other network, and tell the owner.
 
 ## Withdrawing
 
-`withdraw` sends USDC from the Ondo account to **the owner's own wallet on Arbitrum** -
+`withdraw` sends USDC from the Ondo account to **the owner's own wallet on Ethereum** -
 the wallet the account belongs to - and nowhere else. It can take up to three cards, and
 the helper says which is waiting:
 
@@ -86,12 +86,16 @@ the helper says which is waiting:
 - At most `withdrawableUsd`. Asked for more: say what can be withdrawn and why the rest
   cannot (it backs open positions, or it is profit not yet realised), and ask.
 - Ondo takes `withdrawalFeeUsd` on top of the amount, so at most `withdrawableUsd` less the fee can go; say so before filing.
-- Its answer carries `status` (`WITHDRAWAL_PENDING` until Ondo sends it).
-  `withdrawals` shows each one. A `failure` or `cancelled` moved nothing.
-- Ondo pays USDC out only on Arbitrum (or Ethereum), never Base. So it lands in the
-  owner's wallet on Arbitrum, and once `withdrawals` shows it `complete` Butler files
-  the `:home` line in step 8 straight away, for the withdrawal's `amountUsd`: a card of
-  its own, said up front, with no new ask. The bridge keeps under 1%.
+  On a small amount the fee is most of the cost: $1 out with a $1 fee takes $2 from the
+  balance. Say the total when the fee is a large share.
+- `status` is `pending` until Ondo sends it, then `complete`; `withdrawals` shows each one.
+  A `failed` or `cancelled` one moved nothing.
+- Ondo pays USDC out only on Ethereum here: never on Base, not on Solana (Ondo has USDC
+  withdrawals there switched off), and not on Arbitrum (in Ondo's docs, not its API). It
+  lands in the owner's wallet on Ethereum, and once `withdrawals` shows it `complete`
+  Butler files the `:home` line in step 8 straight away: `acp trade --chain-in 1 ...
+  --chain-out 8453`, Ethereum USDC to Base USDC, for the withdrawal's `amountUsd`. A card
+  of its own, said up front, with no new ask. The bridge keeps under 1%.
 
 A withdrawal cannot be recalled once sent.
 
@@ -125,7 +129,7 @@ With no positions, the account line alone. With several, one line each.
 - *"One approval: it sends $50 of your USDC to your Ondo account. The card shows Ondo's
   deposit address, not your wallet - that is right. About $49.60 arrives, in around
   five minutes."*
-- *"$100 is on its way to your wallet on Arbitrum; Ondo took its $1 fee from your balance on top."*
+- *"$100 is on its way to your wallet on Ethereum; Ondo took its fee from your balance on top. Once it lands, Butler moves it on to Base."*
 
 ## The Platforms row
 

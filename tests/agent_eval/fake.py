@@ -311,7 +311,13 @@ def ondo_route(t, method, path, query, body):
             return ok({})
         return ok(t.set_stop(body["market"], body["type"], body["triggerPrice"]))
     if path == "/v1/provision_address":
-        return ok({"address": t.deposit_address, "chain": body["network"]})
+        t.deposit_provisioned = True
+        return ok({"address": t.deposit_address, "chain": "avax-c-chain"})
+    if path == "/v1/wallet/deposit_address/list":
+        dest = {"id": "acct_eval", "wallet": "margin"}
+        return ok([{"coin": "USDC", "network": n, "address": t.deposit_address, "depositDestination": dest}
+                   for n in ("avalanche", "ethereum", "arbitrum") if getattr(t, "deposit_provisioned", False)
+                   and n == body.get("network", n)])
     if path == "/v1/wallet/deposits":
         return ok([])
     if path == "/v1/wallet/address_book":

@@ -109,9 +109,17 @@ When the duty's job is done, in its own session and before it completes:
 1. `cancel` for each market with a resting order.
 2. `close` for each open position.
 3. `account` for `withdrawableUsd` and `withdrawalFeeUsd`, then `withdraw` for what that
-   leaves. It lands in the duty's wallet on Arbitrum; read `withdrawals` until `complete`.
+   leaves. It lands in the duty's wallet on Ethereum; read `withdrawals` until `complete`.
+4. Bring everything the duty's wallet holds home to the owner's main wallet, in one card:
+   `SKILL.md` step 8's `bevo-wallet withdraw --wallet <label> --all` line. `<label>` is this duty's wallet in `bevo-wallet list` (its `boundDutyId` is this
+   duty; its `address` is the helper's `wallet`). Butler reads the wallet's balances fresh
+   and moves every asset, the USDC Ondo paid out on Ethereum included, to the owner's own
+   Butler wallet on the same chain. Gas is sponsored, so the wallet needs no ETH. It is a
+   card the owner approves even in a duty filed with `autoExecute`: say so in the duty's
+   note. Run it only after step 3's `complete`, or the USDC still on its way is left
+   behind.
 
 When the owner deletes a duty, Butler closes its Ondo account out by itself the same way
 (`references/helper.md`): never run that yourself, and touch nothing in the account while
 it is closing out. What reaches the duty's wallet goes back to the owner's main wallet
-with the delete.
+with the delete, so step 4 is only for a duty that ends its own job.
