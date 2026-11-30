@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+- A duty with no wallet of its own trades the owner's own Ondo account from the main wallet.
+  In a duty `status` answers `walletScope` (`duty` or `main`), and on the main wallet a
+  `mainWallet` line the duty repeats in its first note. That session is no longer labelled a
+  duty wallet's in the vault. `references/duty.md` § On the main wallet: what still asks (the
+  owner approves the sign-in once, the deposit, and the first withdrawal address; a card in
+  a duty is run again on a later tick, never by its `card` line), and that deleting the duty
+  closes nothing at Ondo.
+
 ## 0.2.0
 
 - The Ondo account now belongs to the wallet in play, not to a separate key: the owner's own

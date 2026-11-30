@@ -79,6 +79,9 @@ UA = "butler-ondo-perps/1"
 # The runtime sets this for a duty's process, which signs with the duty's own wallet: at once
 # when the owner set the duty to, on a card of theirs when not.
 IN_DUTY = os.environ.get("BEVO_SESSION_ID", "").startswith("agent:main:bevo:duty:")
+# A duty with no wallet of its own signs as the owner's main wallet (`walletScope: "main"`), so its
+# Ondo account is the owner's own. Set by `_owner` from Butler's answer, never by teardown.
+ON_MAIN = False
 # The card an approval is signed on is swept after 30 minutes.
 APPROVAL_TTL = 1800
 APPROVAL_CHAIN = 8453
@@ -293,8 +296,10 @@ def _signer():
 
 def _owner(value):
     """The wallet in play, which the Ondo account belongs to."""
+    global ON_MAIN
     if value is None or IN_DUTY:
         signer = str(_signer().get("signerWallet") or "")
+        ON_MAIN = IN_DUTY and _signer().get("walletScope") == "main"
         if not re.fullmatch(r"0x[0-9a-fA-F]{40}", signer):
             raise Refused("could not read which wallet signs here from `bevo-wallet signer`; pass --owner <wallet>")
         if value and value.lower() != signer.lower():
@@ -461,7 +466,7 @@ def _session(owner):
 
 def _save_session(owner, **fields):
     s = _session(owner)
-    _vault("set", owner, "--env", ENV, *(["--duty"] if IN_DUTY else []), send=json.dumps(fields))
+    _vault("set", owner, "--env", ENV, *(["--duty"] if IN_DUTY and not ON_MAIN else []), send=json.dumps(fields))
     for name, value in fields.items():
         if value is None:
             s.pop(name, None)
@@ -2029,6 +2034,11 @@ def main(argv):
         return market(a.market)
     owner = _owner(a.owner)
     out = _run(a, owner)
+    if IN_DUTY and a.cmd == "status":
+        out["walletScope"] = "main" if ON_MAIN else "duty"
+        if ON_MAIN:
+            out["mainWallet"] = ("This duty trades the owner's own Ondo account from their main wallet: say so in "
+                                 "the duty's first note (references/duty.md, On the main wallet)")
     if IN_DUTY and out.get("needsApproval") and out.get("typedDataFile"):
         return _hands_free(owner, out)
     return out

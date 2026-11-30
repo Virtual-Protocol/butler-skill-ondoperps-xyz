@@ -56,6 +56,7 @@ class LocalVault:
     def __init__(self):
         self.items = {}
         self.reads = 0
+        self.set_args = []
 
     def __call__(self, cmd, owner, *args, send=None):
         session = self.items.setdefault(owner, {}).setdefault("session_sandbox" if "sandbox" in args else "session", {})
@@ -63,6 +64,7 @@ class LocalVault:
             self.reads += 1
             return {"ok": True, "session": json.loads(json.dumps(session))}
         if cmd == "set":
+            self.set_args.append(args)
             for name, value in json.loads(send).items():
                 if value is None:
                     session.pop(name, None)
@@ -81,6 +83,7 @@ class FakeButler:
         self.mod = mod
         self.key = key
         self.auto = False
+        self.scope = None
         self.cards = {}
         self.calls = []
 
@@ -99,7 +102,8 @@ class FakeButler:
         self.calls.append(argv)
         opt = lambda name: argv[argv.index(name) + 1]
         if argv[:2] == ["bevo-wallet", "signer"]:
-            return {"signerWallet": address_of(self.key), "walletScope": "duty" if self.mod.IN_DUTY else "main",
+            scope = self.scope or ("duty" if self.mod.IN_DUTY else "main")
+            return {"signerWallet": address_of(self.key), "walletScope": scope,
                     "approval": "auto" if self.auto else "card"}
         if argv[:2] == ["bevo-read", "request"]:
             # As Butler's server answers `bevo-read request`: the card's state is `approvalStatus`.
