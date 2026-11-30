@@ -3,6 +3,7 @@ import contextlib
 import importlib.util
 import io
 import json
+import re
 import os
 import shutil
 import subprocess
@@ -1033,6 +1034,39 @@ class CardTest(OndoTest):
         why = self.refused(self.run_cli, "confirm", "--key", key, "--signature", self.resign(pending))
         self.assertIn("not what would be done", why)
         self.assertEqual(len(self.writes()), before)
+
+    def test_every_phrase_is_in_korean_and_chinese_with_the_same_blanks(self):
+        blanks = lambda text: set(re.findall(r"{(\w+)}", text))
+        for lang in ("ko", "zh"):
+            self.assertEqual(set(self.ondo.READING[lang]), set(self.ondo.READING["en"]), lang)
+            for key, text in self.ondo.READING["en"].items():
+                with self.subTest(lang=lang, key=key):
+                    self.assertEqual(blanks(self.ondo.READING[lang][key]), blanks(text))
+
+    def test_every_card_reads_and_says_why_in_the_owners_language(self):
+        script = {"ko": r"[\uac00-\ud7a3]", "zh": r"[\u4e00-\u9fff]"}
+        for lang, letters in script.items():
+            for i, (argv, _, _) in enumerate(self.cards()):
+                with self.subTest(lang=lang, argv=argv):
+                    self.reset()
+                    self.ondo._LANG.clear()
+                    self.butler.locale = lang
+                    _, card = self.prepared(argv, 400 + 20 * len(lang) + i)
+                    with open(card["readingFile"]) as f:
+                        reading = json.load(f)
+                    self.assertTrue(reading)
+                    self.assertTrue(all(re.search(letters, label) for label in reading), reading)
+                    self.assertRegex(card["purpose"], letters)
+
+    def test_a_korean_open_reads_in_korean(self):
+        self.ondo._LANG.clear()
+        self.butler.locale = "ko"
+        _, card = self.prepared(self.cards()[0][0], 500)
+        with open(card["readingFile"]) as f:
+            reading = json.load(f)
+        self.assertEqual(list(reading), ["포지션", "투입 금액", "체결", "위험"])
+        self.assertEqual(reading["위험"], "Ondo 잔액 전체가 모든 포지션의 담보예요")
+        self.assertEqual(card["purpose"], "Ondo Perps에서 이 롱 포지션을 열어 달라고 하셨어요")
 
     def test_a_row_edited_after_the_card_carries_out_nothing_even_when_signed(self):
         for i, (argv, action, rows) in enumerate(self.cards()):

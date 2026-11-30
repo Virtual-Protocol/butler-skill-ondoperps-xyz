@@ -1182,6 +1182,189 @@ SUMMARY = {
            "limit": "限价 {price}", "sl": "止损 {price}", "tp": "止盈 {price}",
            "long": "多", "short": "空", "buy": "买", "sell": "卖"},
 }
+# What a card says beside its signed rows (`reading`) and why it was asked (`purpose`), in each
+# language the app speaks: this skill's own words, so it writes them in the owner's language too.
+READING = {
+    "en": {
+        "w_long": "long", "w_short": "short", "w_buy": "buy", "w_sell": "sell",
+        "w_stop_loss": "stop loss", "w_take_profit": "take profit", "w_all": "all", "w_part": "part",
+        "w_all_of_it": "all of it", "w_part_of_it": "{size} of it",
+        "w_now_or_not": "now or not at all", "w_now_rest_cancelled": "now, rest cancelled", "w_rests": "rests",
+        "w_now": "now",
+        "l_position": "Position", "l_money": "Your money behind it", "l_fills": "Fills", "l_at_risk": "At risk",
+        "l_position_now": "Position now", "l_market_now": "Market now", "l_can_only": "Can only",
+        "l_cancels": "Cancels", "l_already_filled": "Already filled", "l_after": "After it",
+        "l_how": "How it works", "l_mark_now": "Mark price now", "l_fast": "A fast market", "l_order": "Order {i}",
+        "l_and": "And", "l_altogether": "Altogether", "l_over": "Over", "l_each": "Each",
+        "l_price_limit": "Price limit", "l_stopping": "Stopping it", "l_stops": "Stops",
+        "l_filled_so_far": "Filled so far", "l_fee": "Ondo's fee", "l_first": "First withdrawal",
+        "v_open_position": "about {notional}, at {lev}x leverage",
+        "v_money": "about {margin}, and it can lose more",
+        "v_fills_ioc": "now at {price} or better; what does not fill at once is cancelled",
+        "v_fills_now_or_not": "now at {price} or better, or not at all",
+        "v_fills_there": "now, at {price} or better: the market is already there",
+        "v_fills_rest": "when the price reaches {price}; rests until then",
+        "v_at_risk": "your whole Ondo balance backs every position",
+        "v_position_now": "{size} {name} {direction}",
+        "v_close_fills": "now, within {slip}% of the market price, or not at all",
+        "v_about": "about {price}", "v_can_only": "shrink the position, never flip it",
+        "v_stop_what": "{kind} on {market} at {price}", "v_order_what": "{side} {size} {market} at {price}",
+        "v_the": "the {what}", "v_the_order": "the order to {what}", "v_stays_open": "stays open, without it",
+        "v_filled_stays": "{size} stays filled", "v_after": "nothing closes this position by itself",
+        "v_how": "each closes {how_much} at the market once the mark price reaches it",
+        "v_fast": "can close it past the stop price", "v_and": "{n} more",
+        "v_many_filled": "stays filled; positions are not closed",
+        "v_batch_order": "{direction} {size} {name} at {price}, {lev}x, {how}",
+        "v_altogether": "about {total} of positions, {margin} of your money",
+        "v_over": "{minutes} minutes: {children} orders, one every {every} seconds",
+        "v_each": "fills at the market when it is placed",
+        "v_limit_above": "no child order above {price}", "v_limit_below": "no child order below {price}",
+        "v_twap_market": "about {price}, about {total} in all",
+        "v_stopping": "cancel any time; what already filled stays",
+        "v_twap_stops": "the {side} of {size} {market} placed bit by bit", "v_filled_so_far": "{size}, which stays",
+        "v_fee": "{fee}, on top of the amount",
+        "v_first": "one more signature makes this wallet the withdrawal address",
+        "p_open": "You asked to open this {direction} on Ondo Perps",
+        "p_close": "You asked to close {part} of your {name} {direction}",
+        "p_close_limit": "You asked to close {part} of your {name} {direction} at your price",
+        "p_cancel_stop": "You asked to cancel the {what}", "p_cancel_order": "You asked to cancel the order to {what}",
+        "p_stops_clear": "You asked to remove the stops on your {name} {direction}",
+        "p_stops": "You asked for this stop on your {name} {direction}",
+        "p_cancel_one": "You asked to cancel this order", "p_cancel_these": "You asked to cancel these orders",
+        "p_batch": "You asked for these {n} orders on Ondo Perps",
+        "p_twap_open": "You asked to open this bit by bit", "p_twap_close": "You asked to close this bit by bit",
+        "p_twap_stop": "You asked to stop this TWAP",
+        "p_withdraw": "You asked to take {amount} USDC out of Ondo Perps",
+    },
+    "ko": {
+        "w_long": "롱", "w_short": "숏", "w_buy": "매수", "w_sell": "매도",
+        "w_stop_loss": "손절", "w_take_profit": "익절", "w_all": "전부", "w_part": "일부",
+        "w_all_of_it": "전부", "w_part_of_it": "{size}만큼",
+        "w_now_or_not": "즉시 체결 아니면 취소", "w_now_rest_cancelled": "즉시 체결, 나머지는 취소", "w_rests": "대기",
+        "w_now": "즉시",
+        "l_position": "포지션", "l_money": "투입 금액", "l_fills": "체결", "l_at_risk": "위험",
+        "l_position_now": "현재 포지션", "l_market_now": "현재 시세", "l_can_only": "가능한 것",
+        "l_cancels": "취소 대상", "l_already_filled": "이미 체결된 것", "l_after": "취소 후",
+        "l_how": "작동 방식", "l_mark_now": "현재 마크 가격", "l_fast": "급변하는 시장", "l_order": "주문 {i}",
+        "l_and": "그 외", "l_altogether": "합계", "l_over": "기간", "l_each": "각 주문",
+        "l_price_limit": "가격 한도", "l_stopping": "중지", "l_stops": "중지 대상",
+        "l_filled_so_far": "지금까지 체결", "l_fee": "Ondo 수수료", "l_first": "첫 출금",
+        "v_open_position": "약 {notional}, {lev}배 레버리지",
+        "v_money": "약 {margin}, 이보다 더 잃을 수 있어요",
+        "v_fills_ioc": "지금 {price} 이하로 체결, 바로 체결되지 않은 만큼은 취소돼요",
+        "v_fills_now_or_not": "지금 {price} 이하로 체결되거나, 아니면 취소돼요",
+        "v_fills_there": "지금 {price} 이하로 체결돼요: 시세가 이미 거기 있어요",
+        "v_fills_rest": "가격이 {price}에 닿으면 체결돼요; 그때까지 대기해요",
+        "v_at_risk": "Ondo 잔액 전체가 모든 포지션의 담보예요",
+        "v_position_now": "{name} {size} {direction}",
+        "v_close_fills": "지금 시세의 {slip}% 이내로 체결되거나, 아니면 취소돼요",
+        "v_about": "약 {price}", "v_can_only": "포지션을 줄일 수만 있고, 반대로 뒤집지는 않아요",
+        "v_stop_what": "{market} {kind} {price}", "v_order_what": "{market} {size} {side} @ {price}",
+        "v_the": "{what}", "v_the_order": "{what} 주문", "v_stays_open": "열린 채로 유지돼요, 이 주문 없이",
+        "v_filled_stays": "{size}은(는) 체결된 채로 남아요", "v_after": "이 포지션을 자동으로 닫는 주문이 없어요",
+        "v_how": "마크 가격이 닿으면 {how_much} 시장가로 청산해요",
+        "v_fast": "손절 가격을 지나쳐 청산될 수 있어요", "v_and": "{n}건 더",
+        "v_many_filled": "체결된 채로 남아요; 포지션은 닫히지 않아요",
+        "v_batch_order": "{name} {size} {direction} @ {price}, {lev}배, {how}",
+        "v_altogether": "포지션 약 {total}, 투입 금액 {margin}",
+        "v_over": "{minutes}분: 주문 {children}건, {every}초마다 1건",
+        "v_each": "주문될 때 시장가로 체결돼요",
+        "v_limit_above": "{price} 초과로는 주문하지 않아요", "v_limit_below": "{price} 미만으로는 주문하지 않아요",
+        "v_twap_market": "약 {price}, 전체 약 {total}",
+        "v_stopping": "언제든 취소할 수 있어요; 이미 체결된 것은 남아요",
+        "v_twap_stops": "나눠서 주문 중인 {market} {size} {side}", "v_filled_so_far": "{size}, 그대로 남아요",
+        "v_fee": "{fee}, 출금액과 별도",
+        "v_first": "서명이 한 번 더 있으면 이 지갑이 출금 주소가 돼요",
+        "p_open": "Ondo Perps에서 이 {direction} 포지션을 열어 달라고 하셨어요",
+        "p_close": "{name} {direction} 포지션을 {part} 청산해 달라고 하셨어요",
+        "p_close_limit": "{name} {direction} 포지션을 지정한 가격에 {part} 청산해 달라고 하셨어요",
+        "p_cancel_stop": "{what} 취소를 요청하셨어요", "p_cancel_order": "{what} 주문 취소를 요청하셨어요",
+        "p_stops_clear": "{name} {direction} 포지션의 손절·익절 해제를 요청하셨어요",
+        "p_stops": "{name} {direction} 포지션에 이 손절·익절을 요청하셨어요",
+        "p_cancel_one": "이 주문의 취소를 요청하셨어요", "p_cancel_these": "이 주문들의 취소를 요청하셨어요",
+        "p_batch": "Ondo Perps에서 이 주문 {n}건을 요청하셨어요",
+        "p_twap_open": "나눠서 진입하도록 요청하셨어요", "p_twap_close": "나눠서 청산하도록 요청하셨어요",
+        "p_twap_stop": "이 TWAP 중지를 요청하셨어요",
+        "p_withdraw": "Ondo Perps에서 {amount} USDC 출금을 요청하셨어요",
+    },
+    "zh": {
+        "w_long": "多", "w_short": "空", "w_buy": "买入", "w_sell": "卖出",
+        "w_stop_loss": "止损", "w_take_profit": "止盈", "w_all": "全部", "w_part": "部分",
+        "w_all_of_it": "全部", "w_part_of_it": "其中 {size}",
+        "w_now_or_not": "立即成交否则取消", "w_now_rest_cancelled": "立即成交，其余取消", "w_rests": "挂单等待",
+        "w_now": "立即",
+        "l_position": "仓位", "l_money": "你投入的资金", "l_fills": "成交", "l_at_risk": "风险",
+        "l_position_now": "当前仓位", "l_market_now": "当前市价", "l_can_only": "只能",
+        "l_cancels": "取消", "l_already_filled": "已成交部分", "l_after": "取消后",
+        "l_how": "如何运作", "l_mark_now": "当前标记价格", "l_fast": "行情剧烈时", "l_order": "订单 {i}",
+        "l_and": "另有", "l_altogether": "合计", "l_over": "时长", "l_each": "每笔",
+        "l_price_limit": "价格上限", "l_stopping": "停止", "l_stops": "停止",
+        "l_filled_so_far": "目前已成交", "l_fee": "Ondo 手续费", "l_first": "首次提现",
+        "v_open_position": "约 {notional}，{lev} 倍杠杆",
+        "v_money": "约 {margin}，可能亏损更多",
+        "v_fills_ioc": "立即以 {price} 或更优价格成交；未立即成交的部分取消",
+        "v_fills_now_or_not": "立即以 {price} 或更优价格成交，否则不成交",
+        "v_fills_there": "立即以 {price} 或更优价格成交：市价已到",
+        "v_fills_rest": "价格到达 {price} 时成交；在此之前挂单等待",
+        "v_at_risk": "你在 Ondo 的全部余额为每个仓位担保",
+        "v_position_now": "{name} {size} {direction}",
+        "v_close_fills": "立即在市价 {slip}% 以内成交，否则不成交",
+        "v_about": "约 {price}", "v_can_only": "减少仓位，不会反向开仓",
+        "v_stop_what": "{market} {kind} {price}", "v_order_what": "{side} {size} {market} @ {price}",
+        "v_the": "{what}", "v_the_order": "{what} 的订单", "v_stays_open": "保持持仓，只是没有这笔单",
+        "v_filled_stays": "{size} 保持已成交", "v_after": "没有任何单会自动平掉这个仓位",
+        "v_how": "标记价格到达时，以市价平掉{how_much}",
+        "v_fast": "可能越过止损价才平仓", "v_and": "还有 {n} 笔",
+        "v_many_filled": "保持已成交；仓位不会被平掉",
+        "v_batch_order": "{direction} {size} {name} @ {price}，{lev} 倍，{how}",
+        "v_altogether": "约 {total} 的仓位，你投入 {margin}",
+        "v_over": "{minutes} 分钟：{children} 笔订单，每 {every} 秒一笔",
+        "v_each": "下单时以市价成交",
+        "v_limit_above": "不会高于 {price} 下单", "v_limit_below": "不会低于 {price} 下单",
+        "v_twap_market": "约 {price}，总计约 {total}",
+        "v_stopping": "随时可取消；已成交的保留",
+        "v_twap_stops": "分批下单中的 {market} {side} {size}", "v_filled_so_far": "{size}，保留不变",
+        "v_fee": "{fee}，另外收取",
+        "v_first": "再签名一次即可把这个钱包设为提现地址",
+        "p_open": "你要求在 Ondo Perps 上开这笔{direction}单",
+        "p_close": "你要求平掉 {name} {direction}仓的{part}",
+        "p_close_limit": "你要求按你的价格平掉 {name} {direction}仓的{part}",
+        "p_cancel_stop": "你要求取消{what}", "p_cancel_order": "你要求取消{what}的订单",
+        "p_stops_clear": "你要求取消 {name} {direction}仓的止损和止盈",
+        "p_stops": "你要求为 {name} {direction}仓设置这个止损止盈",
+        "p_cancel_one": "你要求取消这笔订单", "p_cancel_these": "你要求取消这些订单",
+        "p_batch": "你要求在 Ondo Perps 上下这 {n} 笔订单",
+        "p_twap_open": "你要求分批开仓", "p_twap_close": "你要求分批平仓",
+        "p_twap_stop": "你要求停止这个 TWAP",
+        "p_withdraw": "你要求从 Ondo Perps 提取 {amount} USDC",
+    },
+}
+
+
+def _say(key, **values):
+    """One of READING's phrases in the owner's language (English when it has none), filled in."""
+    words = READING.get(_owner_lang(), READING["en"])
+    return (words.get(key) or READING["en"][key]).format(**values)
+
+
+def _word(value):
+    """A side, direction or order kind from Ondo (long, sell, stopLoss …) in the owner's language."""
+    key = {"stopLoss": "w_stop_loss", "takeProfit": "w_take_profit"}.get(value, f"w_{value}")
+    return _say(key) if key in READING["en"] else value
+
+
+def _stop_line(kind, market, price):
+    return _say("v_stop_what", kind=_word(kind), market=market, price=price)
+
+
+def _order_line_for_owner(o):
+    if o.get("triggerPrice") not in (None, ""):
+        return _stop_line("stopLoss" if o.get("stopOrderType") == "stopLoss" else "takeProfit", o["market"],
+                          _text(D(o["triggerPrice"])))
+    return _say("v_order_what", side=_word(o["side"]), size=_text(D(o["size"])), market=o["market"],
+                price=_text(D(o.get("price") or 0)))
+
+
 _LANG = []
 
 
@@ -1448,17 +1631,16 @@ def open_position(owner, symbol, direction, size, leverage, worst_price, limit, 
     stops = _stops(side, price if not immediate else best, pair, stop_loss, take_profit)
 
     if not place:
-        reading = {"Position": f"about {_money(qty * price)}, at {lev}x leverage",
-                   "Your money behind it": f"about {_money(qty * price / lev)}, and it can lose more",
-                   "Fills": (f"now at {_text(price)} or better; what does not fill at once is cancelled" if ioc
-                             else f"now at {_text(price)} or better, or not at all" if immediate
-                             else f"now, at {_text(price)} or better: the market is already there" if gap >= 0
-                             else f"when the price reaches {_text(price)}; rests until then")}
-        reading["At risk"] = "your whole Ondo balance backs every position"
+        fills = ("v_fills_ioc" if ioc else "v_fills_now_or_not" if immediate
+                 else "v_fills_there" if gap >= 0 else "v_fills_rest")
+        reading = {_say("l_position"): _say("v_open_position", notional=_money(qty * price), lev=lev),
+                   _say("l_money"): _say("v_money", margin=_money(qty * price / lev)),
+                   _say("l_fills"): _say(fills, price=_text(price)),
+                   _say("l_at_risk"): _say("v_at_risk")}
         args = {"symbol": name, "direction": direction, "size": _text(qty), "leverage": str(lev),
                 "worst_price": _text(price) if limit is None else None, "limit": None if limit is None else _text(price),
                 "post_only": bool(post_only), "stop_loss": stop_loss, "take_profit": take_profit, "ioc": bool(ioc)}
-        return prepare(owner, "open", args, key, f"You asked to open this {direction} on Ondo Perps", reading)
+        return prepare(owner, "open", args, key, _say("p_open", direction=_word(direction)), reading)
 
     current = call(owner, "GET", f"/v1/perps/leverage?market={urllib.parse.quote(name)}") or []
     if not any(row.get("market") == name and D(row.get("leverage") or 0) == lev for row in current):
@@ -1521,10 +1703,13 @@ def close_position(owner, symbol, size, slippage, key, place=True, limit=None, p
     price = _bound(side, levels[0][0], slip, price_step)
     if not place:
         return prepare(owner, "close", {"symbol": name, "size": _text(qty), "slippage": _text(slip)}, key,
-                       f"You asked to close {'all' if qty == have else 'part'} of your {name} {held['direction']}",
-                       {"Position now": f"{_text(have)} {name} {held['direction']}",
-                        "Fills": f"now, within {_text(slip)}% of the market price, or not at all",
-                        "Market now": f"about {_text(levels[0][0])}", "Can only": "shrink the position, never flip it"})
+                       _say("p_close", part=_word("all" if qty == have else "part"), name=name,
+                            direction=_word(held["direction"])),
+                       {_say("l_position_now"): _say("v_position_now", size=_text(have), name=name,
+                                                     direction=_word(held["direction"])),
+                        _say("l_fills"): _say("v_close_fills", slip=_text(slip)),
+                        _say("l_market_now"): _say("v_about", price=_text(levels[0][0])),
+                        _say("l_can_only"): _say("v_can_only")})
     body = {"market": name, "side": side, "type": "limit", "price": _text(price), "size": _text(qty),
             "timeInForce": "IOC", "reduceOnly": True, "clientOrderId": client_id}
     try:
@@ -1553,13 +1738,14 @@ def _close_at(owner, pair, held, have, qty, side, levels, limit, client_id, key,
         raise Refused(f"a close at {_text(price)} is {_text(round(gap, 1))}% through the market ({_text(best)}) and "
                       "would fill at once, far from it. Nothing was sent: check the price with the owner")
     if not place:
-        fills = (f"now, at {_text(price)} or better: the market is already there" if gap >= 0
-                 else f"when the price reaches {_text(price)}; rests until then")
+        fills = _say("v_fills_there" if gap >= 0 else "v_fills_rest", price=_text(price))
         return prepare(owner, "close", {"symbol": name, "size": _text(qty), "slippage": None, "limit": _text(price)},
-                       key, f"You asked to close {'all' if qty == have else 'part'} of your {name} {held['direction']} "
-                       "at your price",
-                       {"Position now": f"{_text(have)} {name} {held['direction']}", "Fills": fills,
-                        "Market now": f"about {_text(best)}", "Can only": "shrink the position, never flip it"})
+                       key, _say("p_close_limit", part=_word("all" if qty == have else "part"), name=name,
+                                 direction=_word(held["direction"])),
+                       {_say("l_position_now"): _say("v_position_now", size=_text(have), name=name,
+                                                     direction=_word(held["direction"])),
+                        _say("l_fills"): fills, _say("l_market_now"): _say("v_about", price=_text(best)),
+                        _say("l_can_only"): _say("v_can_only")})
     body = {"market": name, "side": side, "type": "limit", "price": _text(price), "size": _text(qty),
             "timeInForce": "GTC", "reduceOnly": True, "clientOrderId": client_id}
     row = _settled(owner, call(owner, "POST", "/v1/perps/orders", body), False)
@@ -1613,15 +1799,17 @@ def cancel_prepare(owner, order_id, key):
         found["note"] = "there is nothing to cancel: that order is not resting"
         return found
     if found.get("triggerPrice") is not None:
-        what = (f"{'stop loss' if found.get('stopType') == 'stopLoss' else 'take profit'} on {found['market']} "
-                f"at {_text(D(str(found['triggerPrice'])))}")
+        what = _stop_line("stopLoss" if found.get("stopType") == "stopLoss" else "takeProfit", found["market"],
+                          _text(D(str(found["triggerPrice"]))))
         return prepare(owner, "cancel", {"order_id": order_id, "market": found["market"]}, key,
-                       f"You asked to cancel the {what}",
-                       {"Cancels": f"the {what}", "Position": "stays open, without it"})
-    what = f"{found['side']} {_text(D(found['size']))} {found['market']} at {_text(D(found['price'] or 0))}"
+                       _say("p_cancel_stop", what=what),
+                       {_say("l_cancels"): _say("v_the", what=what), _say("l_position"): _say("v_stays_open")})
+    what = _say("v_order_what", side=_word(found["side"]), size=_text(D(found["size"])), market=found["market"],
+                price=_text(D(found["price"] or 0)))
     return prepare(owner, "cancel", {"order_id": order_id, "market": found["market"]}, key,
-                   f"You asked to cancel the order to {what}",
-                   {"Cancels": f"the order to {what}", "Already filled": f"{_text(D(found['filledSize']))} stays filled"})
+                   _say("p_cancel_order", what=what),
+                   {_say("l_cancels"): _say("v_the_order", what=what),
+                    _say("l_already_filled"): _say("v_filled_stays", size=_text(D(found["filledSize"])))})
 
 
 def set_stops(owner, symbol, stop_loss, take_profit, clear, key=None, place=True, quantity=None, percent=None,
@@ -1645,8 +1833,9 @@ def set_stops(owner, symbol, stop_loss, take_profit, clear, key=None, place=True
         if stop_loss is not None or take_profit is not None:
             raise Refused("--clear removes both; give it alone")
         if not place:
-            return prepare(owner, "stops", args, key, f"You asked to remove the stops on your {name} {held['direction']}",
-                           {"After it": "nothing closes this position by itself"})
+            return prepare(owner, "stops", args, key,
+                           _say("p_stops_clear", name=name, direction=_word(held["direction"])),
+                           {_say("l_after"): _say("v_after")})
         call(owner, "DELETE", f"/v1/perps/stop_order?market={urllib.parse.quote(name)}")
         return {"market": name, "stopLoss": None, "takeProfit": None}
     if stop_loss is None and take_profit is None:
@@ -1665,10 +1854,11 @@ def set_stops(owner, symbol, stop_loss, take_profit, clear, key=None, place=True
             part = None
     how_much = "all of it" if part is None else f"{_text(part)} of it"
     if not place:
-        reading = {"How it works": f"each closes {how_much} at the market once the mark price reaches it",
-                   "Mark price now": _text(D(held["markPrice"])),
-                   "A fast market": "can close it past the stop price"}
-        return prepare(owner, "stops", args, key, f"You asked for this stop on your {name} {held['direction']}",
+        owner_how = _say("w_all_of_it") if part is None else _say("w_part_of_it", size=_text(part))
+        reading = {_say("l_how"): _say("v_how", how_much=owner_how),
+                   _say("l_mark_now"): _text(D(held["markPrice"])),
+                   _say("l_fast"): _say("v_fast")}
+        return prepare(owner, "stops", args, key, _say("p_stops", name=name, direction=_word(held["direction"])),
                        reading)
     result = {}
     for kind, api_type in (("stop_loss", "stopLoss"), ("take_profit", "takeProfit")):
@@ -1725,12 +1915,12 @@ def cancel_many(owner, everything, market, order_ids, key, place=True):
         where = f" on {name}" if name else ""
         reading = {}
         for i, o in enumerate(chosen[:6], 1):
-            reading[f"Order {i}"] = _order_line(o)
+            reading[_say("l_order", i=i)] = _order_line_for_owner(o)
         if len(chosen) > 6:
-            reading["And"] = f"{len(chosen) - 6} more"
-        reading["Already filled"] = "stays filled; positions are not closed"
+            reading[_say("l_and")] = _say("v_and", n=len(chosen) - 6)
+        reading[_say("l_already_filled")] = _say("v_many_filled")
         return prepare(owner, "cancel_many", {"everything": bool(everything), "market": name, "order_ids": ids}, key,
-                       f"You asked to cancel {'this order' if len(ids) == 1 else 'these orders'}", reading)
+                       _say("p_cancel_one" if len(ids) == 1 else "p_cancel_these"), reading)
     done, failed = [], []
     for start in range(0, len(ids), CANCEL_BATCH_MAX):
         chunk = ids[start:start + CANCEL_BATCH_MAX]
@@ -1812,17 +2002,17 @@ def batch_open(owner, orders, key, place=True):
         if post_only:
             body["postOnly"] = True
         bodies.append(body)
-        how = ("now or not at all" if limit is None else "now, rest cancelled" if ioc
-               else "rests" if gap < 0 else "now")
-        rows[f"Order {i}"] = f"{direction} {_text(qty)} {name} at {_text(price)}, {lev}x, {how}"[:80]
+        how = _say("w_now_or_not" if limit is None else "w_now_rest_cancelled" if ioc
+                   else "w_rests" if gap < 0 else "w_now")
+        rows[_say("l_order", i=i)] = _say("v_batch_order", direction=_word(direction), size=_text(qty), name=name,
+                                          price=_text(price), lev=lev, how=how)[:80]
         total += qty * price
         margin += qty * price / lev
     if not place:
-        rows["Altogether"] = f"about {_money(total)} of positions, {_money(margin)} of your money"
+        rows[_say("l_altogether")] = _say("v_altogether", total=_money(total), margin=_money(margin))
         if len(rows) < 8:
-            rows["At risk"] = "your whole Ondo balance backs every position"
-        return prepare(owner, "batch", {"orders": orders}, key,
-                       f"You asked for these {len(bodies)} orders on Ondo Perps", rows)
+            rows[_say("l_at_risk")] = _say("v_at_risk")
+        return prepare(owner, "batch", {"orders": orders}, key, _say("p_batch", n=len(bodies)), rows)
     for name, lev in leverage.items():
         current = call(owner, "GET", f"/v1/perps/leverage?market={urllib.parse.quote(name)}") or []
         if not any(r.get("market") == name and D(r.get("leverage") or 0) == lev for r in current):
@@ -1883,18 +2073,17 @@ def twap(owner, symbol, direction, size, minutes, every, price_limit, leverage, 
         raise Refused(f"the price limit {_text(limit)} is already past the market ({_text(best)}): no child order "
                       "would fill now. Nothing was sent")
     if not place:
-        what = "close" if reduce_only else "open"
-        reading = {"Over": f"{running // 60} minutes: {children} orders, one every {every} seconds",
-                   "Each": "fills at the market when it is placed",
-                   "Price limit": f"no child order {'above' if side == 'buy' else 'below'} {_text(limit)}",
-                   "Market now": f"about {_text(best)}, about {_money(qty * best)} in all"}
+        reading = {_say("l_over"): _say("v_over", minutes=running // 60, children=children, every=every),
+                   _say("l_each"): _say("v_each"),
+                   _say("l_price_limit"): _say("v_limit_above" if side == "buy" else "v_limit_below",
+                                               price=_text(limit)),
+                   _say("l_market_now"): _say("v_twap_market", price=_text(best), total=_money(qty * best))}
         if lev:
-            reading["At risk"] = "your whole Ondo balance backs every position"
-        reading["Stopping it"] = "cancel any time; what already filled stays"
+            reading[_say("l_at_risk")] = _say("v_at_risk")
+        reading[_say("l_stopping")] = _say("v_stopping")
         args = {"symbol": name, "direction": direction, "size": _text(qty), "minutes": str(D(minutes, "--minutes")),
                 "every": str(every), "price_limit": _text(limit), "leverage": leverage, "reduce_only": bool(reduce_only)}
-        return prepare(owner, "twap", args, key,
-                       f"You asked to {what} this bit by bit", reading)
+        return prepare(owner, "twap", args, key, _say("p_twap_close" if reduce_only else "p_twap_open"), reading)
     if lev is not None:
         current = call(owner, "GET", f"/v1/perps/leverage?market={urllib.parse.quote(name)}") or []
         if not any(r.get("market") == name and D(r.get("leverage") or 0) == lev for r in current):
@@ -1920,9 +2109,10 @@ def twap_cancel(owner, twap_id, key, place=True):
         if t.get("status") != "running":
             return {**t, "note": "it is not running: there is nothing to cancel"}
         return prepare(owner, "twap_cancel", {"twap_id": twap_id, "market": t["market"], "side": t["side"]}, key,
-                       "You asked to stop this TWAP",
-                       {"Stops": f"the {t['side']} of {_text(D(t['totalSize'] or 0))} {t['market']} placed bit by bit",
-                        "Filled so far": f"{_text(D(t['filledSize'] or 0))}, which stays"})
+                       _say("p_twap_stop"),
+                       {_say("l_stops"): _say("v_twap_stops", side=_word(t["side"]),
+                                              size=_text(D(t["totalSize"] or 0)), market=t["market"]),
+                        _say("l_filled_so_far"): _say("v_filled_so_far", size=_text(D(t["filledSize"] or 0)))})
     call(owner, "DELETE", f"/v1/perps/twap/order/{urllib.parse.quote(twap_id)}")
     return {**twap_status(owner, twap_id), "note": "stopped; child orders already placed are not undone"}
 
@@ -2094,11 +2284,11 @@ def withdraw(owner, amount, network, key, place=True):
                       f"free and Ondo takes its {_money(fee)} fee on top. Anything else backs open positions or is "
                       "unrealised profit")
     if not place:
-        reading = {"Ondo's fee": f"{_money(fee)}, on top of the amount"}
+        reading = {_say("l_fee"): _say("v_fee", fee=_money(fee))}
         if not _is_withdrawal_address(owner):
-            reading["First withdrawal"] = "one more signature makes this wallet the withdrawal address"
+            reading[_say("l_first")] = _say("v_first")
         return prepare(owner, "withdraw", {"amount": _text(usdc), "network": net}, key,
-                       f"You asked to take {_text(usdc)} USDC out of Ondo Perps", reading)
+                       _say("p_withdraw", amount=_text(usdc)), reading)
     ready = _ensure_withdrawal_address(owner)
     if ready is not True:
         return ready

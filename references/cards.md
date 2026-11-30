@@ -36,9 +36,11 @@ from the action itself, never from the chat. Two kinds:
   Valid until, shown last. `confirm` rebuilds each signed row, the summary included, from the
   hashed action and does nothing if one differs.
 
-  Below the rows, `reading` adds only what the signed rows do not say (what the position
-  is worth, how it fills, Ondo's fee, what is at risk), and the card's *why* is the ask
-  ("You asked to take 25 USDC out of Ondo Perps").
+  Below the title, `reading` adds only what the signed rows do not say (what the position
+  is worth, how it fills, Ondo's fee, what is at risk); the app shows it as *What this means ·
+  From ondoperps.xyz*, not part of what is signed. The card's *why* is the ask ("You asked to
+  take 25 USDC out of Ondo Perps"). Both come from the helper's `READING` strings in the owner's
+  language, like the summary; only the errors the helper answers to Butler stay English.
 
 In a duty whose wallet signs by itself, the same signatures are made with no card.
 
