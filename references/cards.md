@@ -7,28 +7,34 @@ What each card shows, what is recorded, and what the helper's own answers mean.
 Every card is signed by the wallet the Ondo account belongs to, and the helper writes it
 from the action itself, never from the chat. Two kinds:
 
-- **One of Ondo's own messages** (`acp wallet sign-message`), shown whole:
-  - its sign-in: *Sign in to app.ondoperps.xyz as Butler on Ethereum*;
-  - making the wallet its account's withdrawal address: *app.ondoperps.xyz · Make this
-    wallet your withdrawal address* (Request: *Add a withdrawal address*). Another address
-    in the message is named in the title instead of "this wallet"; the helper never files one.
+- **One of Ondo's own messages** (`acp wallet sign-message`), shown whole under Butler's
+  title, which quotes the message's own line:
+  - its sign-in: *app.ondoperps.xyz asks you to sign: …* with Ondo's sign-in line;
+  - making the wallet its account's withdrawal address: *app.ondoperps.xyz asks you to sign:
+    I authorize adding … as my withdrawal address*. The helper only ever names this wallet.
 - **The approval of one action** (`acp wallet sign-typed-data`): a `VenueAction` for
-  `ondoperps.xyz`. Butler titles it from the signed rows, in the owner's language, the
-  venue first:
+  `ondoperps.xyz` whose signed `summary` titles the card: *ondoperps.xyz asks: {summary}*.
+  The helper writes the summary in the owner's app language (`bevo-read me` → `locale`:
+  English, Korean or Chinese, else English) from its own strings, never a model's, and builds
+  it from the signed rows alone. Butler translates only "asks:", the labels and the warning.
 
-  | Action | Title | Signed rows |
+  | Action | Summary (English) | Signed rows |
   | --- | --- | --- |
-  | Open | *ondoperps.xyz · LONG 0.5 NVDA @ 5x · limit 150 · SL 140* | Market, Side, Size, Leverage, Price, Stop loss, Take profit |
-  | Close | *ondoperps.xyz · CLOSE 0.5 NVDA* (`· limit P` at a price) | Market, Size, Price |
-  | Stops | *ondoperps.xyz · Set SL 140 on NVDA LONG*, or *Remove SL and TP on NVDA LONG* | Market, Side, Size, Stop loss, Take profit |
-  | Cancel | *ondoperps.xyz · Cancel a NVDA order*, *Cancel 3 NVDA orders*, *Cancel all 5 orders* | Market, Order or Orders |
-  | Batch | *ondoperps.xyz · 3 orders, about $1,150.00* | Orders, Total |
-  | TWAP | *ondoperps.xyz · TWAP LONG 1.5 NVDA @ 3x over 30 min*, *Stop NVDA TWAP* | Market, Side, Size, Leverage, Minutes, Price limit, Reduce only |
-  | Withdraw | *ondoperps.xyz · Withdraw 25 USDC to your wallet on Ethereum* | Amount, To, Network |
+  | Open | *Open long 0.5 NVDA @ 5x · limit 150 · SL 140* | Market, Side, Size, Leverage, Price, Stop loss, Take profit |
+  | Close | *Close 0.5 NVDA* (`· limit P` at a price) | Market, Size, Price |
+  | Stops | *Set SL 140 on NVDA long*, or *Remove SL and TP on NVDA long* | Market, Side, Size, Stop loss, Take profit |
+  | Cancel | *Cancel one NVDA order*, *Cancel 3 NVDA orders*, *Cancel all 5 orders* | Market, Order or Orders |
+  | Batch | *3 orders, about $1,150.00* | Orders, Total |
+  | TWAP | *TWAP long 1.5 NVDA @ 3x over 30 min*, *TWAP close …*, *Stop NVDA TWAP* | Market, Side, Size, Leverage, Minutes, Price limit, Reduce only |
+  | Withdraw | *Withdraw 25 USDC to your wallet on Ethereum* | Amount, To, Network |
+
+  In Korean the open reads *NVDA 0.5 롱 진입 · 5배 · 지정가 150 · 손절 140*, in Chinese
+  *开多 0.5 NVDA · 5倍 · 限价 150 · 止损 140*. Past 80 characters the take profit, then the stop
+  loss, then the limit drop off the summary; they stay in the signed rows.
 
   Every card also signs a Reference (the key), an Order hash (of the exact action) and a
-  Valid until, shown last. `confirm` rebuilds each signed row from the hashed action and
-  does nothing if one differs.
+  Valid until, shown last. `confirm` rebuilds each signed row, the summary included, from the
+  hashed action and does nothing if one differs.
 
   Below the rows, `reading` adds only what the signed rows do not say (what the position
   is worth, how it fills, Ondo's fee, what is at risk), and the card's *why* is the ask

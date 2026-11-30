@@ -86,6 +86,7 @@ class FakeButler:
         self.scope = None
         self.cards = {}
         self.calls = []
+        self.locale = None
 
     def approve(self, waiting, key=None):
         with open(waiting["messageFile"]) as f:
@@ -105,6 +106,8 @@ class FakeButler:
             scope = self.scope or ("duty" if self.mod.IN_DUTY else "main")
             return {"signerWallet": address_of(self.key), "walletScope": scope,
                     "approval": "auto" if self.auto else "card"}
+        if argv[:2] == ["bevo-read", "me"]:
+            return {"user": {"locale": self.locale}}
         if argv[:2] == ["bevo-read", "request"]:
             # As Butler's server answers `bevo-read request`: the card's state is `approvalStatus`.
             if argv[2] not in self.cards:

@@ -960,7 +960,7 @@ class CardTest(OndoTest):
                 self.assertEqual(typed["domain"]["name"], "ondoperps.xyz")
                 self.assertEqual(typed["domain"]["verifyingContract"].lower(), "0x" + "0" * 32 + "4f6e646f")
                 names = [f["name"] for f in typed["types"]["VenueAction"]]
-                self.assertEqual(names, ["action", *rows, *self.BOUND])
+                self.assertEqual(names, ["action", "summary", *rows, *self.BOUND])
                 self.assertLessEqual(len(names), 12)
                 message = typed["message"]
                 self.assertEqual({n: message[n] for n in ["action", *rows]}, {"action": action, **rows})
@@ -977,6 +977,62 @@ class CardTest(OndoTest):
 
     def writes(self):
         return [c for c in self.fake.calls if c[0] in ("POST", "DELETE") and c[1] != "/v1/get_withdrawal_status"]
+
+    SUMMARIES = [
+        "Open long 5 NVDA @ 5x · SL 90 · TP 120",
+        "Open long 1 NVDA @ 3x · limit 100",
+        "Open long 1 NVDA @ 3x · limit 95",
+        "Close 5 NVDA",
+        "Close 2 NVDA · limit 101",
+        "Set SL 90 · TP 120 on NVDA long",
+        "Set SL 90 on NVDA long",
+        "Remove SL and TP on NVDA long",
+        "Cancel one NVDA order",
+        "Cancel all 2 orders",
+        "Cancel 2 NVDA orders",
+        "2 orders, about $290.50",
+        "TWAP long 2 NVDA @ 2x over 10 min",
+        "Stop NVDA TWAP",
+        "Withdraw 50 USDC to your wallet on Ethereum",
+    ]
+
+    def test_every_card_is_titled_by_a_summary_of_its_signed_rows(self):
+        for i, ((argv, _, _), summary) in enumerate(zip(self.cards(), self.SUMMARIES, strict=True)):
+            with self.subTest(argv=argv):
+                _, card = self.prepared(argv, i)
+                self.assertEqual(self.typed(card)["message"]["summary"], summary)
+
+    def test_the_summary_is_in_the_owners_language_and_english_when_it_has_none(self):
+        argv = self.cards()[0][0]
+        for i, (locale, summary) in enumerate([
+                ("ko", "NVDA 5 롱 진입 · 5배 · 손절 90 · 익절 120"),
+                ("zh", "开多 5 NVDA · 5倍 · 止损 90 · 止盈 120"),
+                ("ja", "Open long 5 NVDA @ 5x · SL 90 · TP 120"),
+                (None, "Open long 5 NVDA @ 5x · SL 90 · TP 120")]):
+            with self.subTest(locale=locale):
+                self.ondo._LANG.clear()
+                self.butler.locale = locale
+                _, card = self.prepared(argv, 100 + i)
+                self.assertEqual(self.typed(card)["message"]["summary"], summary)
+
+    def test_a_korean_card_carries_out_once_signed(self):
+        self.ondo._LANG.clear()
+        self.butler.locale = "ko"
+        key, card = self.prepared(self.cards()[3][0], 200)
+        pending = self.ondo._pending_file(self.ondo._client_id(key))
+        out = self.run_cli("confirm", "--key", key, "--signature", self.resign(pending))
+        self.assertTrue(out["done"])
+
+    def test_a_summary_edited_after_the_card_carries_out_nothing_even_when_signed(self):
+        key, card = self.prepared(self.cards()[0][0], 300)
+        pending = self.ondo._pending_file(self.ondo._client_id(key))
+        message = self.ondo._read_json(pending)
+        message["summary"] = "Close 5 NVDA"
+        self.ondo._write_private(pending, message)
+        before = len(self.writes())
+        why = self.refused(self.run_cli, "confirm", "--key", key, "--signature", self.resign(pending))
+        self.assertIn("not what would be done", why)
+        self.assertEqual(len(self.writes()), before)
 
     def test_a_row_edited_after_the_card_carries_out_nothing_even_when_signed(self):
         for i, (argv, action, rows) in enumerate(self.cards()):

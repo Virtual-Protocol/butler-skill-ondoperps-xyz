@@ -81,16 +81,17 @@ ON_MAIN = False
 APPROVAL_TTL = 1800
 APPROVAL_CHAIN = 8453
 # The venue's name on every approval card. Fixed here, in the skill, and never taken from Ondo's
-# answers or the command line: bevo-server titles the card "{VENUE} · LONG 0.5 NVDA @ 5x".
+# answers or the command line: bevo-server titles the card "{VENUE} asks: {summary}".
 VENUE = "ondoperps.xyz"
 APPROVAL_DOMAIN = {"name": VENUE, "version": "1", "chainId": APPROVAL_CHAIN}
 # Butler's sign card wants a verifying contract that is none of the owner's own accounts. An
 # approval is checked here and never on a chain, so this names the skill, not a contract: 16
 # zero bytes, where no contract can be deployed, which is also how bevo-server tells it apart.
 APPROVAL_ADDRESS = "0x" + "0" * 32 + "4f6e646f"
-# bevo-server's `VenueAction` card shape: `action`, then that action's own fields, then the four
-# that bind it. Every field is shown whole on the card (at most 80 characters, 12 fields), and
-# `confirm` re-derives each one from the hashed details before anything is sent.
+# The card: `action`, the `summary` that titles it (in the owner's language, from SUMMARY), that
+# action's own fields, then the three that bind it. Every field is shown whole on the card (at
+# most 80 characters, 12 fields), and `confirm` re-derives each one, the summary included, from
+# the hashed details before anything is sent.
 APPROVAL_TYPE = "VenueAction"
 APPROVAL_ACTION_FIELDS = {
     "open": ("market", "side", "size", "leverage", "price", "stopLoss", "takeProfit"),
@@ -226,8 +227,8 @@ def recover(digest: bytes, signature: str) -> str:
 def approval_fields(action):
     if action not in APPROVAL_ACTION_FIELDS:
         raise Refused(f"no approval card is defined for {action}; nothing was done")
-    return [("action", "string"), *((n, "address" if n == "to" else "string") for n in APPROVAL_ACTION_FIELDS[action]),
-            *APPROVAL_BINDING]
+    return [("action", "string"), ("summary", "string"),
+            *((n, "address" if n == "to" else "string") for n in APPROVAL_ACTION_FIELDS[action]), *APPROVAL_BINDING]
 
 
 def _encode_field(kind, value):
@@ -1150,6 +1151,97 @@ def card_fields(action, args, owner):
     raise Refused(f"no approval card is defined for {action}; nothing was done")
 
 
+# The card's title, in each language the app speaks. The owner signs these exact words, so they
+# are this skill's own reviewed strings: never a model's, never machine-translated.
+SUMMARY = {
+    "en": {"open": "Open {side} {size} {coin} @ {lev}x", "close": "Close {size} {coin}",
+           "set_stops": "Set {triggers} on {coin} {side}", "clear_stops": "Remove SL and TP on {coin} {side}",
+           "cancel": "Cancel one {coin} order", "cancel_orders": "Cancel {count} {coin} orders",
+           "cancel_all": "Cancel all {count} orders", "batch": "{count} orders, about {total}",
+           "twap": "TWAP {side} {size} {coin} @ {lev}x over {minutes} min",
+           "twap_close": "TWAP close {size} {coin} over {minutes} min", "stop_twap": "Stop {coin} TWAP",
+           "withdraw": "Withdraw {amount} to your wallet on {network}",
+           "limit": "limit {price}", "sl": "SL {price}", "tp": "TP {price}",
+           "long": "long", "short": "short", "buy": "buy", "sell": "sell"},
+    "ko": {"open": "{coin} {size} {side} 진입 · {lev}배", "close": "{coin} {size} 청산",
+           "set_stops": "{coin} {side} {triggers} 설정", "clear_stops": "{coin} {side} 손절·익절 해제",
+           "cancel": "{coin} 주문 1건 취소", "cancel_orders": "{coin} 주문 {count}건 취소",
+           "cancel_all": "전체 주문 {count}건 취소", "batch": "주문 {count}건, 약 {total}",
+           "twap": "{coin} {size} {side} TWAP · {lev}배 · {minutes}분",
+           "twap_close": "{coin} {size} TWAP 청산 · {minutes}분", "stop_twap": "{coin} TWAP 중지",
+           "withdraw": "{network} 내 지갑으로 {amount} 출금",
+           "limit": "지정가 {price}", "sl": "손절 {price}", "tp": "익절 {price}",
+           "long": "롱", "short": "숏", "buy": "매수", "sell": "매도"},
+    "zh": {"open": "开{side} {size} {coin} · {lev}倍", "close": "平仓 {size} {coin}",
+           "set_stops": "为 {coin} {side}仓设置{triggers}", "clear_stops": "取消 {coin} {side}仓的止损和止盈",
+           "cancel": "取消 1 笔 {coin} 订单", "cancel_orders": "取消 {count} 笔 {coin} 订单",
+           "cancel_all": "取消全部 {count} 笔订单", "batch": "{count} 笔订单，约 {total}",
+           "twap": "TWAP 开{side} {size} {coin} · {lev}倍 · {minutes} 分钟",
+           "twap_close": "TWAP 平仓 {size} {coin} · {minutes} 分钟", "stop_twap": "停止 {coin} TWAP",
+           "withdraw": "提取 {amount} 到你在 {network} 上的钱包",
+           "limit": "限价 {price}", "sl": "止损 {price}", "tp": "止盈 {price}",
+           "long": "多", "short": "空", "buy": "买", "sell": "卖"},
+}
+_LANG = []
+
+
+def _owner_lang():
+    """The owner's app language for a card's summary, read once per run; English when it cannot be
+    read or is one SUMMARY has no strings for."""
+    if not _LANG:
+        try:
+            got = _butler(["bevo-read", "me"], timeout=15)
+        except Refused:
+            got = {}
+        user = got.get("user") if isinstance(got.get("user"), dict) else {}
+        locale = str(user.get("locale") or "").lower()
+        _LANG.append(next((lang for lang in SUMMARY if locale == lang or locale.startswith(lang + "-")), "en"))
+    return _LANG[0]
+
+
+def card_summary(shown, fields, lang):
+    """The card's one-line title for `shown` with its `fields`, in `lang`. Built from the signed
+    fields alone, so `confirm` can build it again; extras go first when it runs past 80."""
+    words = SUMMARY.get(lang, SUMMARY["en"])
+    coin = str(fields.get("market", "")).split("-")[0]
+    side = words.get(fields.get("side", ""), fields.get("side", ""))
+    limit = re.match(r"limit ([0-9.]+)", fields.get("price", ""))
+    sl = [words["sl"].format(price=fields["stopLoss"])] if fields.get("stopLoss") else []
+    tp = [words["tp"].format(price=fields["takeProfit"])] if fields.get("takeProfit") else []
+    extras = [words["limit"].format(price=limit.group(1))] if limit else []
+    if shown == "open":
+        base, extras = words["open"].format(side=side, size=fields["size"], coin=coin, lev=fields["leverage"]), \
+            extras + sl + tp
+    elif shown == "close":
+        base = words["close"].format(size=fields["size"], coin=coin)
+    elif shown == "set_stops":
+        base = words["set_stops"].format(triggers=" · ".join(sl + tp), coin=coin, side=side)
+    elif shown == "clear_stops":
+        base = words["clear_stops"].format(coin=coin, side=side)
+    elif shown == "cancel":
+        base = words["cancel"].format(coin=coin)
+    elif shown == "cancel_orders":
+        base = (words["cancel_all"].format(count=fields["count"]) if fields["market"] == "all markets"
+                else words["cancel_orders"].format(count=fields["count"], coin=coin))
+    elif shown == "batch":
+        base = words["batch"].format(count=fields["count"], total=fields["total"])
+    elif shown == "twap":
+        base = (words["twap_close"].format(size=fields["size"], coin=coin, minutes=fields["minutes"])
+                if fields["reduceOnly"] == "yes"
+                else words["twap"].format(side=side, size=fields["size"], coin=coin, lev=fields["leverage"],
+                                          minutes=fields["minutes"]))
+    elif shown == "stop_twap":
+        base = words["stop_twap"].format(coin=coin)
+    elif shown == "withdraw":
+        base = words["withdraw"].format(amount=fields["amount"], network=str(fields["network"]).capitalize())
+    else:
+        raise Refused(f"no approval card is defined for {shown}; nothing was done")
+    while extras and len(" · ".join([base, *extras])) > 80:
+        extras.pop()
+    text = " · ".join([base, *extras])
+    return text if len(text) <= 80 else text[:79] + "…"
+
+
 def prepare(owner, action, args, key, purpose, reading):
     """Nothing is sent to Ondo here. Writes what the owner is asked to sign and keeps the
     exact action, so `confirm` can only carry out what the card showed."""
@@ -1160,7 +1252,8 @@ def prepare(owner, action, args, key, purpose, reading):
     too_long = [n for n, v in fields.items() if len(v) > 80]
     if too_long:
         raise Refused(f"the card cannot show {', '.join(too_long)} whole; nothing was prepared")
-    message = {"action": shown, **fields, "key": client_id,
+    lang = _owner_lang()
+    message = {"action": shown, "summary": card_summary(shown, fields, lang), **fields, "key": client_id,
                "detailsHash": "0x" + keccak(details.encode()).hex(), "deadline": int(time.time()) + APPROVAL_TTL}
     reading = {label: value if len(value) <= 80 else value[:77] + "..." for label, value in reading.items()}
     typed = {"domain": {**APPROVAL_DOMAIN, "verifyingContract": checksum(account)},
@@ -1170,7 +1263,7 @@ def prepare(owner, action, args, key, purpose, reading):
                        APPROVAL_TYPE: [{"name": n, "type": t} for n, t in approval_fields(shown)]},
              "primaryType": APPROVAL_TYPE, "message": {**message, "deadline": str(message["deadline"])}}
     _write_private(_pending_file(client_id),
-                   {**message, "owner": owner, "details": details, "account": account, "do": action})
+                   {**message, "owner": owner, "details": details, "account": account, "do": action, "lang": lang})
     paths = {}
     for kind, obj in (("typed", typed), ("reading", reading)):
         paths[kind] = os.path.join(SCRATCH_DIR, f"ondo-{secrets.token_hex(4)}-{kind}.json")
@@ -1215,7 +1308,8 @@ def confirm(owner, key, signature):
         shown, fields = card_fields(action, args, owner)
     except (KeyError, TypeError, ValueError, ArithmeticError):
         shown, fields = None, {}
-    if shown != message["action"] or any(message.get(n) != v for n, v in fields.items()):
+    if (shown != message["action"] or any(message.get(n) != v for n, v in fields.items())
+            or message.get("summary") != card_summary(shown, fields, message.get("lang", "en"))):
         raise Refused("what the card showed is not what would be done; nothing was done. Prepare it again and file "
                       "a new card")
     if action == "twap":

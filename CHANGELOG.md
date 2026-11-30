@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Every action card signs a `summary` that titles it (*ondoperps.xyz asks: Open long 0.5 NVDA
+  @ 5x*), in the owner's app language (English, Korean or Chinese, from `bevo-read me`; else
+  English), built from the signed rows by the helper's own strings. `confirm` refuses a card whose
+  summary does not match its rows. `references/cards.md` § Approval Card Display.
 - A duty with no wallet of its own trades the owner's own Ondo account from the main wallet.
   In a duty `status` answers `walletScope` (`duty` or `main`), and on the main wallet a
   `mainWallet` line the duty repeats in its first note. That session is no longer labelled a
