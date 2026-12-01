@@ -129,9 +129,11 @@ python3 <ONDO_SCRIPTS>/ondo.py ready --need <USD> --key <duty>:setup --accept-te
 
 `--need` is what the next open needs free (its margin, plus a little for the fee); `--deposit`
 is what to send in when the account is short (the owner's figure; the shortfall plus 3% if
-left out). It signs the wallet in (opening its account, making the API key, adding the
-withdrawal address), sends **one** deposit from the wallet ever per `--key`, and then only
-reads until Ondo credits it. From a duty's own wallet the deposit needs no card: it bridges the
+left out). It signs the wallet in (opening its account, making the API key), makes the wallet
+its account's withdrawal address **first, funded or not**, sends **one** deposit from the wallet
+ever per `--key`, and then only reads until Ondo credits it. Ondo adds a withdrawal address only
+on the wallet's own signature; the duty's wallet signs it by itself while the duty runs, but not
+once the duty is being deleted (then it is the owner's card), so it is done at the start. From a duty's own wallet the deposit needs no card: it bridges the
 funding card's USDC from Base to the wallet's own address on Ethereum, then sends it to Ondo's
 deposit address (a send from a duty's own wallet runs hands-free; an `acp trade` naming another
 `--recipient` always asks). On the main wallet it is one bridge straight to Ondo, a card. Never

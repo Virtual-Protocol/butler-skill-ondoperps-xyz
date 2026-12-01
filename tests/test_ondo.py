@@ -703,6 +703,19 @@ class ForDutiesTest(OndoTest):
         self.assertEqual(self.ready()["status"], "depositing")
         self.assertEqual(self.fake.address_book[0]["withdrawalAddress"], self.ondo.checksum(OWNER))
 
+    def test_a_funded_account_with_no_withdrawal_address_gets_one_before_ready(self):
+        # A duty that deposited before this check (or was funded another way) must still add it
+        # while it runs: a duty being deleted no longer signs by itself.
+        self.ready()
+        self.fake.address_book.clear()
+        pathlib.Path(self.ondo.READY_FILE).unlink()
+        got = self.ready()
+        self.assertEqual(got["status"], "ready")
+        self.assertEqual([e["withdrawalAddress"] for e in self.fake.address_book], [self.ondo.checksum(OWNER)])
+        self.fake.calls.clear()
+        self.ready()
+        self.assertEqual([c for c in self.fake.calls if "address_book" in c[1]], [])  # checked once, then remembered
+
     def test_session_only_calls_carry_the_key_headers_so_cloudflare_lets_them_through(self):
         self.ready()
         self.fake.address_book.clear()

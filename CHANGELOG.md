@@ -6,6 +6,9 @@
   Butler's servers Cloudflare challenges them on the session alone, and Ondo refuses a key alone
   there; with both, Ondo authenticates by the session (checked from staging, 2026-12-01). A duty
   whose sign-in could not add its address deposited anyway, and its delete could never withdraw.
+- `ready` makes the wallet its account's withdrawal address before anything else it answers,
+  funded or not, once per key: a duty's wallet signs that by itself only while the duty runs, and a
+  duty being deleted asks the owner instead.
 - `ready` deposits nothing until the wallet is its account's withdrawal address: it adds it first
   (status `withdrawal_address`; a card in a chat), so money never goes in without a way out.
 - The helper answers in the skill envelope a duty's `bevo.run` reads: every answer carries

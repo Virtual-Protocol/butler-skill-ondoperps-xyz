@@ -2421,6 +2421,20 @@ def ready(owner, need, deposit, key, accept_terms=False):
         book[slot] = mine
         _write_private(READY_FILE, book)
 
+    # The wallet is its account's withdrawal address before anything else, funded or not: it signs
+    # that by itself only while its duty runs (a duty being deleted asks the owner), and nothing may
+    # go in that cannot come back out.
+    if not mine.get("withdrawalAddress"):
+        try:
+            added = _ensure_withdrawal_address(owner)
+        except (Refused, ApiError) as e:
+            return {"status": "withdrawal_address", "why": str(e)[:200], **out}
+        if added is not True:
+            return {"status": "withdrawal_address", "why": "the card adding it is with the owner", **out,
+                    **{k: added[k] for k in ("needsApproval", "key", "card", "check", "next", "messageFile") if k in added}}
+        mine["withdrawalAddress"] = True
+        save()
+
     if available >= need_usd:
         if mine.get("sent") and not mine.get("refreshed"):
             # The deposit is credited: the Platforms row shows it now, not at the hourly sync.
@@ -2447,14 +2461,6 @@ def ready(owner, need, deposit, key, accept_terms=False):
             return {"status": "short", **out}
         return {"status": "crediting", **out}
 
-    # Nothing goes in that cannot come back out: the wallet is its account's withdrawal address first.
-    try:
-        added = _ensure_withdrawal_address(owner)
-    except (Refused, ApiError) as e:
-        return {"status": "withdrawal_address", "why": str(e)[:200], **out}
-    if added is not True:
-        return {"status": "withdrawal_address", "why": "the card adding it is with the owner", **out,
-                **{k: added[k] for k in ("needsApproval", "key", "card", "check", "next", "messageFile") if k in added}}
     amount = (_positive(deposit, "--deposit") if deposit is not None
               else max(_ceil((need_usd - available) * READY_DEPOSIT_OVER, Decimal("0.01")), Decimal(1)))
     wallet = _duty_wallet(owner)
