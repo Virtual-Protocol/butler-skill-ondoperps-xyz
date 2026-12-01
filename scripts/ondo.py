@@ -688,10 +688,14 @@ def _ensure_api_key(owner, token):
 
 def _transfer_key(owner):
     """The vault's key with the transfer scope, made now under the session when it holds none.
-    From Butler's servers Ondo's edge challenges some session calls that it lets through on a key."""
+    From Butler's servers Ondo's edge challenges some session calls that it lets through on a key.
+    None in a duty's teardown that holds no such key: it cannot keep a new one, so the session
+    serves instead."""
     key = _session(owner).get("apiKey")
     if _can_transfer(key):
         return key
+    if not KEYS_PERSIST:
+        return None
     _ensure_api_key(owner, _credentials(owner, session_only=True)["token"])
     key = _session(owner).get("apiKey")
     if not _can_transfer(key):
@@ -705,6 +709,8 @@ def key_call(owner, method, path, body=None):
     or no longer lets do this is dropped, and one new key is made in its place."""
     for attempt in range(2):
         key = _transfer_key(owner)
+        if key is None:
+            return call(owner, method, path, body, session_only=True)
         try:
             return _http(method, path, body, api_key=key)
         except ApiError as e:
@@ -2341,9 +2347,10 @@ def _hands_free(owner, prepared):
 
 
 def withdraw(owner, amount, network, key, place=True):
-    # Sign in before the wallet approves anything: on a trade-only key, or for the first
-    # withdrawal, whose address only the session can add.
-    _credentials(owner, transfer=True)
+    # Sign in before the wallet approves anything: with no transfer key (made now if the session
+    # is live), or for the first withdrawal, whose address only the session can add.
+    if _transfer_key(owner) is None:
+        _credentials(owner, session_only=True)
     if not _is_withdrawal_address(owner):
         _credentials(owner, session_only=True)
     usdc = _positive(amount, "--amount")
@@ -2352,7 +2359,7 @@ def withdraw(owner, amount, network, key, place=True):
     net = _network(network)
     wid = _client_id(key)
     try:
-        prior = call(owner, "POST", "/v1/get_withdrawal_status", {"customer_withdrawal_id": wid})
+        prior = key_call(owner, "POST", "/v1/get_withdrawal_status", {"customer_withdrawal_id": wid})
     except ApiError:
         prior = None
     if prior and prior.get("withdrawal_id"):
@@ -2379,7 +2386,8 @@ def withdraw(owner, amount, network, key, place=True):
     body = {"customer_withdrawal_id": wid, "symbol": "USDC", "network": net, "amount": _text(usdc),
             "address": checksum(owner), "from": {"id": str(acct.get("accountID")), "wallet": "margin"}}
     try:
-        got = call(owner, "POST", "/v1/withdraw", body, transfer=True)
+        # On the key only, as provision_address: Ondo's edge challenges it under the session from Butler's servers.
+        got = key_call(owner, "POST", "/v1/withdraw", body)
     except ApiError as e:
         if e.code in ("withdrawal_address_not_found", "withdrawal_try_later"):
             wait = acct.get("cooldownPeriodSecs")

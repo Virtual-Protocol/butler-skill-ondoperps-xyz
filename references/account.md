@@ -85,6 +85,7 @@ the helper says which is waiting:
 1. A sign-in, only when Ondo's session has run out and either this is the first
    withdrawal (Ondo adds the withdrawal address only under its session) or the key is an
    old trade-only one. `withdraw` says to run `login`; after it, the same `withdraw` again.
+   The withdrawal itself always goes on the API key, never the session.
 2. Their approval of the withdrawal itself (`SKILL.md` step 9), always.
 3. The withdrawal address, the first time only: `confirm` answers `needsApproval` with a
    `card` line; after they approve it, the same `confirm` again.

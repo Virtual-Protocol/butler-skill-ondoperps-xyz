@@ -15,6 +15,10 @@
   Ondo's Cloudflare edge challenges `provision_address` under the session and lets it through
   on the key (staging, 2026-12-01). With no such key yet and the session live, the key is made
   then, with no card.
+- A withdrawal, and the check that its key has not already filed one, are sent on the API key
+  only, as a deposit address is. With a trade-only key and a live session the new key is made
+  first, before any card. A duty's teardown whose vault holds only a trade-only key still
+  withdraws on the session, since it can keep no new key.
 - A new deposit address is taken from Ondo's answer as it is: its `chain` label
   (`avax-c-chain`, whatever network was asked for) is ignored, since it is one EVM address
   Ondo credits on Ethereum. The account's list is read only to reuse an address it has.

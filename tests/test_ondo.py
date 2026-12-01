@@ -1349,6 +1349,30 @@ class MoneyTest(OndoTest):
         self.assertIn("not arbitrum", self.refused(self.ondo.withdraw, OWNER, "5", "arbitrum", "k:arb", False))
         self.assertEqual(self.fake.address_book[0]["label"], "Owner wallet")
 
+    def withdraw_auth(self):
+        return [(c[1], a) for c, a in zip(self.fake.calls, self.fake.auth)
+                if c[1] in ("/v1/withdraw", "/v1/get_withdrawal_status")]
+
+    def test_a_withdrawal_and_its_replay_check_go_on_the_key_even_with_a_live_session(self):
+        self.signed_in()
+        self.in_book()
+        self.assertEqual(self.ondo.withdraw(OWNER, "50", None, "k:withdraw")["status"], "pending")
+        self.assertTrue(self.ondo.withdraw(OWNER, "50", None, "k:withdraw")["replayed"])
+        self.assertEqual(self.withdraw_auth(), [("/v1/get_withdrawal_status", "api-key"), ("/v1/withdraw", "api-key"),
+                                                ("/v1/get_withdrawal_status", "api-key")])
+
+    def test_a_withdrawal_on_a_trade_only_key_makes_the_new_key_first_with_no_card(self):
+        self.signed_in()
+        self.in_book()
+        self.fake.key_scopes = {"ondoKeyId_old": ["trade"]}
+        self.ondo._save_session(OWNER, apiKey={"keyId": "ondoKeyId_old", "secret": "s"})
+        card = self.ondo.withdraw(OWNER, "50", None, "k:withdraw", False)
+        self.assertEqual(list(self.fake.key_scopes), ["ondoKeyId_2"])
+        self.assertEqual(self.butler.calls[-1][:2], ["bevo-read", "me"])
+        self.assertTrue(card["typedDataFile"])
+        self.assertEqual(self.ondo.withdraw(OWNER, "50", None, "k:withdraw")["status"], "pending")
+        self.assertEqual(self.withdraw_auth()[-1], ("/v1/withdraw", "api-key"))
+
     def test_the_same_key_never_withdraws_twice(self):
         self.signed_in()
         self.in_book()
