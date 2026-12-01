@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Ondo's session for one wallet, kept in the Butler's private vault as the venue credential
-// `ondo.<wallet>`: the day-long session and, when Ondo grants one, a trade-only API key. No
+// `ondo.<wallet>`: the day-long session and, when Ondo grants one, an API key. No
 // wallet key is ever here: the wallet signs through Butler. Run by ondo.py only: every answer
 // goes to the descriptor ondo.py opens for it (--fd), never to stdout, so nothing is printed.
 //

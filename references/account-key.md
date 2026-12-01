@@ -33,7 +33,7 @@ without asking each time.
 | Message | When | In a chat | In a duty that signs by itself |
 | --- | --- | --- | --- |
 | Ondo's sign-in | the first `login --accept-terms`: opens the account, accepts Ondo's terms, moves no money | a card | signed at once |
-| Ondo's sign-in | `login`, only when Ondo's session has run out **and** Ondo gave no trade-only key, or before a withdrawal | a card | signed at once, unasked |
+| Ondo's sign-in | `login`, only when Ondo's session has run out **and** there is no API key, or the key is an old trade-only one and the owner funds or withdraws, or before the first withdrawal (Ondo adds a withdrawal address only under its session) | a card | signed at once, unasked |
 | The withdrawal address | the first withdrawal: makes the wallet its own account's withdrawal address | a card | signed at once |
 
 A sign-in naming any other site or address, or an address-book message naming any
@@ -52,9 +52,15 @@ In Butler's vault, as the item `ondo.<wallet>`, one per wallet and never in a fi
 - **Ondo's session**, about a day long. It can read, trade and withdraw - but a
   withdrawal can only go to an address already in Ondo's address book, and adding one
   takes the wallet's signature.
-- **A trade-only key**, when Ondo grants one at the first sign-in (`tradeOnlyKey: true`).
-  It does not expire, reads and trades after the session has run out, and **cannot
-  withdraw**. With it, the owner is not asked to sign in again for everyday use.
+- **An API key**, made at the sign-in (`apiKeyScopes: ["trade", "transfer"]`). It does
+  not expire, and after the session has run out it reads, trades, gives a deposit address
+  and withdraws. A withdrawal still goes only to an address in Ondo's address book, and Ondo
+  takes no key there: adding one needs the session and the wallet's own signature, so the
+  key pays out to the wallet and nowhere else.
+  With it, the owner is not asked to sign in again, and is asked for every action on its
+  card as before.
+- A key made by an earlier version is **trade-only**: it cannot fund or withdraw. The next
+  `login` replaces it with the new key and deletes the old one at Ondo.
 
 Never look for either, and never run `session.mjs` yourself. A Butler whose vault has
 not been restored yet simply has no session: `login` makes a new one.
@@ -64,8 +70,8 @@ not been restored yet simply has no session: `login` makes a new one.
 | `action` | State | Do |
 | --- | --- | --- |
 | `open-account` | this wallet has never signed in to Ondo from here | nothing, unless they want to fund or trade: then `SKILL.md` step 2 |
-| `login` | the session ran out and there is no trade-only key | `login`: a card. Nothing can be read until they approve |
-| `ready` | signed in, or working on the trade-only key | nothing. `session` says which; on the trade-only key a withdrawal needs `login` first |
+| `login` | the session ran out and there is no API key | `login`: a card. Nothing can be read until they approve |
+| `ready` | signed in, or working on the API key | nothing. `session` says which; on an old `trade-only key`, funding and withdrawals need `login` first |
 
 ## The approval for orders
 

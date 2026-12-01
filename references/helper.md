@@ -100,7 +100,7 @@ hurry the first.
 | --- | --- |
 | `markets` | every perp Ondo lists, as one line each under `byKind` (Stock, ETF, Index, Commodity, Crypto, FX, Pre-IPO): ticker (name), max leverage, 24h change, and `NOT OPEN` or `underlying shut`. With `--kind` or `--search`, full rows instead: `market`, `name`, `kind`, `price`, `change24hPct`, `maxLeverage`, `open` (it takes new positions now) and `underlyingClosed` |
 | `market` | one market: `bid`, `ask`, `indexPrice`, `maxLeverage`, `sizeStep`, `priceStep`, the fee rates, `funding` (`ratePct` each interval, `who` pays, `next`), 24-hour volume and open interest, and `notOpenBecause` when Ondo is not taking new positions there |
-| `status` | `action`: `open-account` (this wallet has never signed in here), `login` (the session ran out and there is no trade-only key) or `ready`; with a `todo` whenever it is not `ready` |
+| `status` | `action`: `open-account` (this wallet has never signed in here), `login` (the session ran out and there is no API key) or `ready`; with a `todo` whenever it is not `ready` |
 | `login` | has the wallet sign Ondo's sign-in: a card in a chat (`needsApproval`; run again after the approval to finish), at once in a duty whose wallet signs by itself. The first time needs `--accept-terms` and accepts Ondo's terms |
 | `account` | balance, positions and open orders (`references/account.md`) |
 | `quote` | every check an open makes, placing nothing (below) |
@@ -149,7 +149,7 @@ most 5): pass it only when the owner agreed to a wider or tighter bound.
 
 | File | Holds |
 | --- | --- |
-| Butler's vault, item `ondo.<wallet>` | Ondo's current session and the trade-only key, one item per wallet. Nothing of it is on disk; **never look for it or print it** |
+| Butler's vault, item `ondo.<wallet>` | Ondo's current session and its API key, one item per wallet. Nothing of it is on disk; **never look for it or print it** |
 | `~/.ondo-perps/login-pending.json`, `address-pending.json` | a sign-in or withdrawal-address card still waiting for the owner |
 | `~/.ondo-perps/markets.json` | Ondo's market list, for ten minutes |
 | `~/.ondo-perps/pending-<key>.json` | an action waiting for its card |

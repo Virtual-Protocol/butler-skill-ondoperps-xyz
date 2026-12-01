@@ -54,6 +54,7 @@ RENEW_BEFORE = 300
 # The one script that reads the vault. It answers on a descriptor of ours, never on stdout.
 SESSION_SCRIPT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "session.mjs")
 API_KEY_NAME = "Butler"
+TRANSFER_SCOPES = ["trade", "transfer"]
 # Ondo's sign-in challenge is good for five minutes; a card approved later needs a new one.
 CHALLENGE_TTL = 270
 # Ondo signs every wallet in on Ethereum mainnet, whichever chain the money moves on.
@@ -413,14 +414,21 @@ NEEDS_LOGIN = ("Ondo's session has run out and this needs one: run `login` (a ca
                "duty's own wallet signs it), then the same command again. Nothing was done")
 
 
-def _credentials(owner, session_only=False):
+def _can_transfer(api_key):
+    return "transfer" in (api_key or {}).get("scopes", [])
+
+
+def _credentials(owner, transfer=False, session_only=False):
+    """Ondo's session while it lasts, else the vault's key. Deposit addresses, the address
+    book and withdrawals need the key's transfer scope, which keys made before it lack.
+    Adding to the address book takes the session: Ondo refuses any key there."""
     s = _session(owner)
     if not s.get("termsAccepted"):
         raise Refused("no Ondo account is signed in for this wallet on this butler: run `status` and follow "
                       "its `todo`")
     if s.get("token") and s.get("expirationSecs", 0) - time.time() > RENEW_BEFORE:
         return {"token": s["token"]}
-    if s.get("apiKey") and not session_only:
+    if s.get("apiKey") and not session_only and (not transfer or _can_transfer(s["apiKey"])):
         return {"api_key": s["apiKey"]}
     # A duty's own wallet can sign in again with nobody asked; in a chat it is the owner's card.
     if IN_DUTY and login(owner, False).get("done"):
@@ -428,19 +436,24 @@ def _credentials(owner, session_only=False):
     raise Refused(NEEDS_LOGIN)
 
 
-def call(owner, method, path, body=None, session_only=False):
-    """An authenticated request, under Ondo's session or else the trade-only API key. A read
+def call(owner, method, path, body=None, transfer=False, session_only=False):
+    """An authenticated request, under Ondo's session or else the vault's API key. A read
     waits out a rate limit once; a write is never sent twice, except after a 401 or a refused
     scope, which mean Ondo did not take it."""
-    auth = _credentials(owner, session_only)
+    auth = _credentials(owner, transfer, session_only)
     try:
         return _http(method, path, body, **auth)
     except ApiError as e:
         if e.status == 401 and "token" in auth:
             _save_session(owner, token=None)
-            return _http(method, path, body, **_credentials(owner, session_only))
-        if e.code == "key_doesnt_have_scope" and "api_key" in auth:
+            return _http(method, path, body, **_credentials(owner, transfer, session_only))
+        if e.code == "key_not_allowed_for_action" and "api_key" in auth:
             return _http(method, path, body, **_credentials(owner, session_only=True))
+        if e.code == "key_doesnt_have_scope" and "api_key" in auth:
+            # Ondo is the authority on what the key may do: stop offering it for this.
+            if _can_transfer(auth["api_key"]):
+                _save_session(owner, apiKey={**auth["api_key"], "scopes": ["trade"]})
+            return _http(method, path, body, **_credentials(owner, transfer=True))
         if e.status == 429 and method == "GET":
             return _retry_read(lambda: _http(method, path, body, **auth))
         raise
@@ -564,10 +577,11 @@ def key_status(owner):
     live = bool(s.get("token")) and s.get("expirationSecs", 0) - time.time() > RENEW_BEFORE
     if not live and not s.get("apiKey"):
         return {"action": "login", "wallet": wallet, "accountId": s.get("accountId"),
-                "todo": "Ondo's session has run out and Ondo gave no trade-only key. Run `login`: a card for the "
+                "todo": "Ondo's session has run out and Ondo gave no API key. Run `login`: a card for the "
                         "owner (a duty's own wallet signs it by itself); nothing can be read until then."}
     return {"action": "ready", "wallet": wallet, "accountId": s.get("accountId"),
-            "session": "signed in" if live else "trade-only key: a withdrawal needs `login` first"}
+            "session": "signed in" if live else "API key" if _can_transfer(s.get("apiKey"))
+            else "trade-only key: funding and withdrawals need `login` first, which also upgrades the key"}
 
 
 def _challenge(owner):
@@ -621,17 +635,33 @@ def login(owner, accept_terms):
         s = _save_session(owner, termsAccepted=True, accountId=str(acct.get("accountID") or s["accountId"]))
     out = {"done": True, "action": "ready", "wallet": checksum(owner), "accountId": s["accountId"],
            "newAccount": bool(done.get("newAccount"))}
-    if not s.get("apiKey"):
-        # A key that can trade but never withdraw, so tomorrow's reads and orders need no new sign-in.
-        try:
-            made = _http("POST", "/v1/api_keys", {"name": API_KEY_NAME, "scopes": ["trade"]}, token)
-            _save_session(owner, apiKey={"keyId": made["keyId"], "secret": made["secretKey"]})
-            out["tradeOnlyKey"] = True
-        except (ApiError, KeyError, TypeError) as e:
-            out["tradeOnlyKey"] = False
-            out["note"] = f"Ondo gave no trade-only key ({getattr(e, 'code', '') or 'no answer'}): when this " \
-                          "session runs out in about a day, `login` is needed again"
+    out.update(_ensure_api_key(owner, token))
     return out
+
+
+def _ensure_api_key(owner, token):
+    """A key that reads, trades, and moves USDC in and out of the account, so later actions
+    need no new sign-in. Ondo sends a withdrawal only to an address in the account's address
+    book, and adding one takes the wallet's own signature, so the key can pay out to nowhere
+    but the wallet. A key from before this, trade only, is replaced and deleted at Ondo."""
+    old = _session(owner).get("apiKey")
+    if _can_transfer(old):
+        return {"apiKeyScopes": old["scopes"]}
+    try:
+        made = _http("POST", "/v1/api_keys", {"name": API_KEY_NAME, "scopes": TRANSFER_SCOPES}, token)
+        scopes = [x for x in made.get("scopes") or TRANSFER_SCOPES if x in TRANSFER_SCOPES]
+        _save_session(owner, apiKey={"keyId": made["keyId"], "secret": made["secretKey"], "scopes": scopes})
+    except (ApiError, KeyError, TypeError, AttributeError) as e:
+        if old:
+            return {"apiKeyScopes": old.get("scopes") or ["trade"]}
+        return {"apiKeyScopes": [], "note": f"Ondo gave no API key ({getattr(e, 'code', '') or 'no answer'}): when "
+                                          "this session runs out in about a day, `login` is needed again"}
+    if old and old.get("keyId") and old["keyId"] != made["keyId"]:
+        try:
+            _http("DELETE", f"/v1/api_keys/{urllib.parse.quote(old['keyId'], safe='')}", token=token)
+        except ApiError:
+            pass
+    return {"apiKeyScopes": scopes}
 
 
 # ---- numbers --------------------------------------------------------------------
@@ -2155,7 +2185,7 @@ def _account_id(owner):
 def _listed_deposit_address(owner, net, account_id):
     rows = call(owner, "POST", "/v1/wallet/deposit_address/list",
                 {"coins": ["USDC"], "network": net, "depositDestination": {"id": account_id, "wallet": "margin"}},
-                session_only=True) or []
+                transfer=True) or []
     for row in rows if isinstance(rows, list) else []:
         dest = row.get("depositDestination") or {}
         address = str(row.get("address") or "")
@@ -2176,12 +2206,12 @@ def deposit_plan(owner, amount):
     # (deposit_address_limit_reached), so the account's address on this network is reused.
     # Ondo's list is the authority on which network an address is credited on: production's
     # provision answer has named "avax-c-chain" for an address the list files under ethereum,
-    # arbitrum and avalanche alike. Session only: the trade-only key has no transfer scope.
+    # arbitrum and avalanche alike. Needs the key's transfer scope, or the session.
     address = _listed_deposit_address(owner, net, account_id)
     if not address:
         call(owner, "POST", "/v1/provision_address",
              {"network": net, "symbol": "USDC", "deposit_destination": {"id": account_id, "wallet": "margin"}},
-             session_only=True)
+             transfer=True)
         address = _listed_deposit_address(owner, net, account_id)
     if not address:
         raise Refused(f"Ondo lists no deposit address on {net} for this account; nothing can be sent. Do not send "
@@ -2202,7 +2232,7 @@ def deposits(owner):
 
 
 def _is_withdrawal_address(owner):
-    book = (call(owner, "GET", "/v1/wallet/address_book", session_only=True) or {}).get("addressBook") or []
+    book = (call(owner, "GET", "/v1/wallet/address_book", transfer=True) or {}).get("addressBook") or []
     return any(str(e.get("withdrawalAddress", "")).lower() == owner for e in book)
 
 
@@ -2260,8 +2290,11 @@ def _hands_free(owner, prepared):
 
 
 def withdraw(owner, amount, network, key, place=True):
-    # A withdrawal is refused on the trade-only key: sign in before the wallet approves anything.
-    _credentials(owner, session_only=True)
+    # Sign in before the wallet approves anything: on a trade-only key, or for the first
+    # withdrawal, whose address only the session can add.
+    _credentials(owner, transfer=True)
+    if not _is_withdrawal_address(owner):
+        _credentials(owner, session_only=True)
     usdc = _positive(amount, "--amount")
     if usdc != round(usdc, 2):
         raise Refused("give --amount in dollars and cents")
@@ -2295,7 +2328,7 @@ def withdraw(owner, amount, network, key, place=True):
     body = {"customer_withdrawal_id": wid, "symbol": "USDC", "network": net, "amount": _text(usdc),
             "address": checksum(owner), "from": {"id": str(acct.get("accountID")), "wallet": "margin"}}
     try:
-        got = call(owner, "POST", "/v1/withdraw", body, session_only=True)
+        got = call(owner, "POST", "/v1/withdraw", body, transfer=True)
     except ApiError as e:
         if e.code in ("withdrawal_address_not_found", "withdrawal_try_later"):
             wait = acct.get("cooldownPeriodSecs")

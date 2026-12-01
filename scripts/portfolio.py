@@ -155,7 +155,7 @@ def session_fetch(address, vault=None, http=None):
             try:
                 return http("GET", path, timeout=TIMEOUT, **auths[0])
             except ondo.ApiError as e:
-                # A session Ondo ended early falls back to the trade-only key, which also reads.
+                # A session Ondo ended early falls back to the API key, which also reads.
                 if e.status == 401 and len(auths) > 1:
                     auths.pop(0)
                     continue

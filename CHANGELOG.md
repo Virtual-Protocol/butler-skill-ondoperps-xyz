@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- The API key made at sign-in has Ondo's `transfer` scope as well as `trade`, so a deposit
+  address and a withdrawal need no new sign-in once the day-long session runs out. A
+  withdrawal still goes only to the wallet: Ondo pays out only to its address book, refuses
+  any API key there (`key_not_allowed_for_action`), and adds to it only under the session with
+  the wallet's signature. So the first withdrawal still asks for a sign-in when the session has
+  run out, before any card. Each action is still a card. A trade-only key from
+  0.1.0 is replaced at the next `login` and deleted at Ondo; one Ondo refuses a transfer
+  with is not offered for transfers again. `login` answers `apiKeyScopes` in place of
+  `tradeOnlyKey`. `references/account-key.md` § What stays on this butler.
+
 - Every action card signs a `summary` that titles it (*ondoperps.xyz asks: Open long 0.5 NVDA
   @ 5x*), in the owner's app language (English, Korean or Chinese, from `bevo-read me`; else
   English), built from the signed rows by the helper's own strings. `confirm` refuses a card whose

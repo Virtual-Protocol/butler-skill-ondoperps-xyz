@@ -50,6 +50,9 @@ class FakeOndo:
         self.calls = []
         self.auth = []
         self.grants_api_keys = True
+        self.key_scopes = {}
+        self.deleted_keys = []
+        self.made_keys = 0
         self.terms = 0
         self.balance = {"marginBalance": "1000", "walletBalance": "1000", "availableMargin": "1000",
                         "withdrawableMargin": "1000", "usedMargin": "0", "unrealizedPnl": "0", "marginRatio": "0"}
@@ -85,10 +88,21 @@ class FakeOndo:
     def posts(self, path):
         return [c for c in self.calls if c[0] == "POST" and c[1] == path]
 
+    SESSION_PATHS = ("/v1/auth/erc-4361/address_book/", "/v1/api_keys")
+    TRANSFER_PATHS = ("/v1/withdraw", "/v1/provision_address", "/v1/wallet/deposit_address/list",
+                      "/v1/wallet/address_book", "/v1/auth/erc-4361/address_book/", "/v1/get_withdrawal_status")
+
     def __call__(self, method, path, body=None, token=None, api_key=None, timeout=20):
         self.calls.append((method, path, body))
         self.auth.append("session" if token else "api-key" if api_key else None)
         mod = self.mod
+        if api_key and path.startswith(self.SESSION_PATHS):
+            raise mod.ApiError("key_not_allowed_for_action", "api keys cannot be used with this end-point", 403)
+        if api_key and path.startswith(self.TRANSFER_PATHS) and "transfer" not in self.key_scopes.get(api_key["keyId"], []):
+            raise mod.ApiError("key_doesnt_have_scope", "no transfer scope", 403)
+        if method == "DELETE" and path.startswith("/v1/api_keys/"):
+            self.deleted_keys.append(path.rsplit("/", 1)[1])
+            return None
         if path == "/v1/markets":
             return {"perps": {"tradingPairs": [PAIR]},
                     "tokenConfig": [{"id": "USDC", "networks": {"arbitrum": {}, "ethereum": {}}}]}
@@ -110,7 +124,10 @@ class FakeOndo:
         if path == "/v1/api_keys":
             if not self.grants_api_keys:
                 raise mod.ApiError("forbidden", "not enabled", 403)
-            return {"keyId": "ondoKeyId_1", "secretKey": "ondoApiSecret_1", "scopes": body["scopes"]}
+            self.made_keys += 1
+            key_id = f"ondoKeyId_{self.made_keys}"
+            self.key_scopes[key_id] = body["scopes"]
+            return {"keyId": key_id, "secretKey": f"ondoApiSecret_{self.made_keys}", "scopes": body["scopes"]}
         if path == "/v1/agreement":
             self.terms = body["termsVersion"]
             return None
@@ -297,8 +314,8 @@ class LoginTest(OndoTest):
         self.butler.approve(waiting)
         out = self.ondo.login(OWNER, True)
         self.assertEqual(self.fake.signer, OWNER)
-        self.assertEqual((self.fake.terms, out["done"], out["tradeOnlyKey"]), (1, True, True))
-        self.assertEqual(self.fake.posts("/v1/api_keys")[0][2]["scopes"], ["trade"])
+        self.assertEqual((self.fake.terms, out["done"], out["apiKeyScopes"]), (1, True, ["trade", "transfer"]))
+        self.assertEqual(self.fake.posts("/v1/api_keys")[0][2]["scopes"], ["trade", "transfer"])
         self.assertEqual(self.ondo.key_status(OWNER)["action"], "ready")
         self.assertFalse(os.path.exists(self.ondo.LOGIN_PENDING_FILE))
 
@@ -347,9 +364,44 @@ class LoginTest(OndoTest):
         self.ondo.account(OWNER)
         self.assertEqual(self.vault.reads, 1)
 
-    def test_after_the_session_runs_out_the_trade_only_key_reads_and_trades_but_never_withdraws(self):
+    def test_after_the_session_runs_out_the_key_reads_funds_and_withdraws_with_no_new_sign_in(self):
+        self.signed_in()
+        self.in_book()
+        self.lapse()
+        self.assertEqual(self.ondo.key_status(OWNER)["session"], "API key")
+        self.assertEqual(self.ondo.account(OWNER)["exists"], True)
+        self.assertTrue(self.ondo.deposit_plan(OWNER, "10")["depositAddress"].startswith("0x"))
+        out = self.ondo.withdraw(OWNER, "50", None, "k:withdraw")
+        self.assertEqual(out["status"], "pending")
+        self.assertEqual(set(self.fake.auth) - {None}, {"api-key"})
+        self.assertEqual(self.butler.calls, [])
+        self.assertEqual(self.fake.posts("/v1/withdraw")[0][2]["address"], self.ondo.checksum(OWNER))
+
+    def test_the_first_withdrawal_address_needs_the_session_before_any_card(self):
+        # Ondo takes no API key on its address book: only a signed-in session adds to it.
         self.signed_in()
         self.lapse()
+        self.assertIn("run `login`", self.refused(self.ondo.withdraw, OWNER, "50", None, "k:withdraw", False))
+        self.assertEqual((self.butler.calls, self.fake.posts("/v1/withdraw")), ([], []))
+        self.butler.approve(self.ondo.login(OWNER, False))
+        self.ondo.login(OWNER, False)
+        waiting = self.ondo.withdraw(OWNER, "50", None, "k:withdraw")
+        self.assertEqual((waiting["done"], waiting["needsApproval"]), (False, True))
+        self.butler.approve(waiting)
+        self.assertEqual(self.ondo.withdraw(OWNER, "50", None, "k:withdraw")["status"], "pending")
+        self.assertEqual(self.fake.signer, OWNER)
+        book = [a for c, a in zip(self.fake.calls, self.fake.auth) if "address_book/" in c[1]]
+        self.assertEqual(book, ["session", "session"])
+
+    def old_trade_only_key(self):
+        self.signed_in()
+        self.fake.key_scopes["ondoKeyId_old"] = ["trade"]
+        self.ondo._save_session(OWNER, apiKey={"keyId": "ondoKeyId_old", "secret": "s"})
+        self.lapse()
+
+    def test_a_trade_only_key_from_before_reads_and_trades_but_never_withdraws(self):
+        self.old_trade_only_key()
+        self.assertIn("trade-only key", self.ondo.key_status(OWNER)["session"])
         self.assertEqual(self.ondo.account(OWNER)["exists"], True)
         self.assertEqual(set(self.fake.auth), {"api-key"})
         self.assertEqual(self.butler.calls, [])
@@ -357,9 +409,29 @@ class LoginTest(OndoTest):
         self.assertIn("run `login`", self.refused(self.run_cli, "withdraw", "--amount", "50", "--key", "k:withdraw"))
         self.assertEqual(self.fake.posts("/v1/withdraw"), [])
 
-    def test_without_a_trade_only_key_a_lapsed_session_needs_a_new_card(self):
+    def test_the_next_sign_in_replaces_a_trade_only_key_and_deletes_it_at_ondo(self):
+        self.old_trade_only_key()
+        self.butler.approve(self.ondo.login(OWNER, False))
+        out = self.ondo.login(OWNER, False)
+        self.assertEqual(out["apiKeyScopes"], ["trade", "transfer"])
+        self.assertEqual(self.fake.deleted_keys, ["ondoKeyId_old"])
+        key = self.vault.items[OWNER]["session"]["apiKey"]
+        self.assertEqual((key["keyId"], key["scopes"]), ("ondoKeyId_2", ["trade", "transfer"]))
+        self.assertEqual(self.ondo.login(OWNER, False).get("apiKeyScopes"), None)
+
+    def test_a_key_ondo_refuses_to_withdraw_with_is_not_offered_again(self):
+        self.signed_in()
+        self.in_book()
+        self.fake.key_scopes["ondoKeyId_1"] = ["trade"]
+        self.lapse()
+        self.assertIn("run `login`", self.refused(self.ondo.withdraw, OWNER, "50", None, "k:withdraw"))
+        self.assertEqual(self.vault.items[OWNER]["session"]["apiKey"]["scopes"], ["trade"])
+        self.assertIn("trade-only key", self.ondo.key_status(OWNER)["session"])
+        self.assertEqual(self.fake.posts("/v1/withdraw"), [])
+
+    def test_without_an_api_key_a_lapsed_session_needs_a_new_card(self):
         self.fake.grants_api_keys = False
-        self.assertFalse(self.open_account()["tradeOnlyKey"])
+        self.assertEqual(self.open_account()["apiKeyScopes"], [])
         self.lapse()
         self.assertEqual(self.ondo.key_status(OWNER)["action"], "login")
         unread = self.ondo.account(OWNER)
@@ -1270,7 +1342,7 @@ class MoneyTest(OndoTest):
         self.assertNotIn("0x", why)
         self.assertEqual(len(real.posts("/v1/provision_address")), 1)
 
-    def test_a_deposit_address_is_asked_for_under_the_session_only(self):
+    def test_a_deposit_address_needs_the_session_or_a_key_with_the_transfer_scope(self):
         self.signed_in()
         self.fake.calls.clear()
         self.fake.auth.clear()
@@ -1278,6 +1350,8 @@ class MoneyTest(OndoTest):
         wallet_calls = [a for c, a in zip(self.fake.calls, self.fake.auth) if c[1] in
                         ("/v1/provision_address", "/v1/wallet/deposit_address/list")]
         self.assertEqual(wallet_calls, ["session"] * 3)
+        self.fake.key_scopes["ondoKeyId_1"] = ["trade"]
+        self.ondo._save_session(OWNER, apiKey={"keyId": "ondoKeyId_1", "secret": "s", "scopes": ["trade"]})
         self.lapse()
         self.fake.calls.clear()
         self.assertIn("run `login`", self.refused(self.ondo.deposit_plan, OWNER, "25"))

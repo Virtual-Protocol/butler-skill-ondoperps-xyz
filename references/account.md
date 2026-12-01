@@ -77,8 +77,9 @@ unavailable for now. Send nothing, do not try the other network, and tell the ow
 the wallet the account belongs to - and nowhere else. It can take up to three cards, and
 the helper says which is waiting:
 
-1. A sign-in, when Ondo's session has run out: a withdrawal is refused on the
-   trade-only key. `withdraw` says to run `login`; after it, the same `withdraw` again.
+1. A sign-in, only when Ondo's session has run out and either this is the first
+   withdrawal (Ondo adds the withdrawal address only under its session) or the key is an
+   old trade-only one. `withdraw` says to run `login`; after it, the same `withdraw` again.
 2. Their approval of the withdrawal itself (`SKILL.md` step 9), always.
 3. The withdrawal address, the first time only: `confirm` answers `needsApproval` with a
    `card` line; after they approve it, the same `confirm` again.
@@ -148,7 +149,7 @@ python3 ~/skills/ondoperps-xyz/scripts/portfolio.py positions --address <WALLET>
 ```
 
 Ondo shows an account only to its own sign-in, so the script reads under the session the
-helper keeps in the vault for that wallet (the trade-only key when the session has run
+helper keeps in the vault for that wallet (the API key when the session has run
 out). Its code is in the same file: `get_balances`, `get_positions` and
 `get_open_orders` are the three reads, `to_portfolio` maps them, and the subcommands
 `balances`, `positions` and `orders` print one read each.
@@ -167,7 +168,7 @@ out). Its code is in the same file: `get_balances`, `get_positions` and
 | Answer | Meaning |
 | --- | --- |
 | `status: "not_used"` | this butler never opened an Ondo account for the wallet |
-| `NO_CREDENTIAL` | the sign-in has run out and Ondo gave no trade-only key, or the vault is not restored yet: `login` |
+| `NO_CREDENTIAL` | the sign-in has run out and there is no API key, or the vault is not restored yet: `login` |
 | `CREDENTIAL_INVALID` | Ondo no longer takes the sign-in: `login` |
 | `RATE_LIMITED`, `VENUE_DOWN` | Ondo is busy or down; the next sync reads it again |
 | `BAD_ARGS`, `UNEXPECTED` | as written |
