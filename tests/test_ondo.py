@@ -738,6 +738,63 @@ class ForDutiesTest(OndoTest):
         self.assertEqual(len(self.fake.posts("/v1/perps/orders")), 1)
 
 
+BEVO_PY = (pathlib.Path(os.environ.get("VIRTUALS_AGENT") or pathlib.Path.home() / "virtuals" / "virtuals-agent")
+           / "src" / "integrations" / "butler" / "bin" / "py" / "bevo.py")
+
+
+class EnvelopeTest(OndoTest):
+    """What a duty's `bevo.run` makes of the helper: `ok` is read before `status`, so a step word
+    ("ready", an order's "open", a withdrawal's "pending") is never a failure, and a refusal is."""
+
+    def emitted(self, answer=None, refusal=None):
+        def main(argv):
+            if refusal:
+                raise self.ondo.Refused(refusal)
+            return answer
+        self.ondo.main = main
+        lines = []
+        code = self.ondo.cli(["anything"], write=lines.append)
+        return code, json.loads(lines[-1])
+
+    def test_an_answer_carries_ok_true_and_keeps_its_own_fields(self):
+        code, out = self.emitted({"status": "ready", "availableUsd": 44.98})
+        self.assertEqual((code, out), (0, {"ok": True, "status": "ready", "availableUsd": 44.98}))
+        self.assertEqual(self.emitted([1, 2])[1], {"ok": True, "data": [1, 2]})
+
+    def test_a_refusal_is_an_envelope_on_stdout_and_still_its_line_on_stderr(self):
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            code, out = self.emitted(refusal="not opened: the market is shut. Nothing was sent")
+        self.assertEqual((code, out["ok"], out["error"]["code"]), (1, False, "refused"))
+        self.assertIn("Nothing was sent", out["error"]["message"])
+        self.assertEqual(err.getvalue(), "error: not opened: the market is shut. Nothing was sent\n")
+
+    @unittest.skipUnless(BEVO_PY.exists(), "virtuals-agent's bevo.py is not checked out beside this repo")
+    def test_bevo_run_reads_every_step_word_as_ok_and_a_refusal_as_not(self):
+        spec = importlib.util.spec_from_file_location("bevo_for_test", BEVO_PY)
+        bevo = importlib.util.module_from_spec(spec)
+        sys.path.insert(0, str(BEVO_PY.parent))
+        try:
+            spec.loader.exec_module(bevo)
+        except Exception as e:  # noqa: BLE001 - bevo.py needs a duty's environment to load
+            self.skipTest(f"bevo.py does not load here: {e}")
+        finally:
+            sys.path.remove(str(BEVO_PY.parent))
+        if not hasattr(bevo, "_result"):
+            self.skipTest("this bevo.py predates bevo.run's envelope reading; point VIRTUALS_AGENT at a dev checkout")
+        for answer in ({"status": "ready"}, {"status": "depositing"}, {"status": "open", "done": True},
+                       {"status": "pending", "withdrawalId": "w1"}, {"held": False}):
+            _, out = self.emitted(answer)
+            r = bevo._result(0, json.dumps(out).encode(), b"", timed_out=False, not_started=None)
+            self.assertIs(r.ok, True, answer)
+            self.assertEqual(r.status, answer.get("status"))
+        _, out = self.emitted(refusal="no Ondo account is signed in")
+        r = bevo._result(1, json.dumps(out).encode(), b"error: no Ondo account is signed in\n", timed_out=False,
+                         not_started=None)
+        self.assertIs(r.ok, False)
+        self.assertIn("no Ondo account", r.message)
+
+
 class DutyTest(OndoTest):
     """A duty signs with its own wallet: at once when the owner set it to, on their card when not."""
 

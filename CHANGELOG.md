@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- The helper answers in the skill envelope a duty's `bevo.run` reads: every answer carries
+  `"ok": true`, and a refusal also prints `{"ok": false, "error": {"code": "refused", "message"}}`
+  on stdout (its `error:` line on stderr and exit 1 are unchanged). `bevo.run` read the answer's
+  own `status` word as the verdict, so `ready`'s `"ready"`, a resting order's `"open"` and a
+  withdrawal's `"pending"` came back `ok=None` with that word as the code: a duty that failed its
+  tick on `not r.ok` tripped its breaker on a healthy `ready`, and a refusal read as unknown.
 - A duty's own wallet moves its money into Ondo with no card: `ready` bridges the funding card's
   USDC from Base to the wallet's own address on Ethereum (an `acp trade` with no `--recipient`),
   then sends it to Ondo's deposit address with `bevo-wallet withdraw --to`. bevo-server lets a duty's

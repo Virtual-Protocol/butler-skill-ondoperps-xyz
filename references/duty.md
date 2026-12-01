@@ -85,9 +85,13 @@ on a later tick: it finishes once they approve.
   wallet is refused (`its own wallet`).
 - One command at a time, never two together. The helper paces itself at one request a
   second, so leave it a minute to answer.
-- It prints one JSON object on stdout. Exit `0`: done. Exit `1`: refused or unreachable,
-  with one `error: ...` line on stderr: `bevo.fail()` with that line, then `continue`. Read
-  the answer through the result the duty-code skill gives back; never parse text.
+- It prints one JSON object on stdout, which `r = bevo.run([...])` reads: `r.ok` is `True` for
+  every answer it gives, whatever its `status` says. `status` is the answer's own word, not a
+  verdict: `ready`'s step (`depositing`, `crediting`, ...), an order's `open`, a withdrawal's
+  `pending`. Read it from `r.status` and the fields from `r.raw` (or `r.data`). Never fail a
+  tick on `status`; only `r.ok is False` is a refusal (`r.message` says why, also the `error:
+  ...` line on stderr, exit `1`): `bevo.fail()` with it, then `continue`. `r.ok is None` (no
+  answer, a timeout) is unknown: look an order up by its key before anything is sent again.
 - Figures are JSON numbers or `null`. Every figure the duty acts on comes from that tick's
   own reads, as in a chat.
 

@@ -2966,9 +2966,20 @@ def _run(a, owner):
     raise Refused(f"unknown command {a.cmd}")
 
 
-if __name__ == "__main__":
+def cli(argv, write=print):
+    """One command's answer as one JSON object, in the skill envelope a duty's `bevo.run` reads:
+    `ok` first, so a step word in `status` ("ready", "depositing", an order's "open") is never
+    taken for a failure; a refusal is `{"ok": false, "error": {...}}` on stdout as well as its
+    `error:` line on stderr, with exit 1."""
     try:
-        print(json.dumps(main(sys.argv[1:])))
+        out = main(argv)
     except Refused as e:
+        write(json.dumps({"ok": False, "error": {"code": "refused", "message": str(e)}}))
         sys.stderr.write(f"error: {e}\n")
-        sys.exit(1)
+        return 1
+    write(json.dumps({"ok": True, **out} if isinstance(out, dict) else {"ok": True, "data": out}))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(cli(sys.argv[1:]))
