@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+- A duty's own wallet moves its money into Ondo with no card: `ready` bridges the funding card's
+  USDC from Base to the wallet's own address on Ethereum (an `acp trade` with no `--recipient`),
+  then sends it to Ondo's deposit address with `bevo-wallet withdraw --to`. bevo-server lets a duty's
+  own wallet send anywhere hands-free but turns any trade naming another `--recipient` into a
+  card, which is what the one-step bridge to Ondo was. A chat, and a duty on the main wallet, still
+  deposit in one bridge, a card. New `ready` status `bridging`.
+- The owner's Platforms row is refreshed right after anything that changes the account (a
+  confirmed open, close, cancel, stop, withdrawal, batch or TWAP, and a deposit once credited):
+  `bevo-platforms sync --venue <this skill> --wallet <wallet>` in the background, instead of
+  waiting for the hourly sync. Best effort: it needs virtuals-agent's narrowed sync (PR #649) and
+  a hub install.
 - Duty commands in the helper, so a duty's own code is a few calls: `ready --need <USD> --key <k>`
   signs in, sends one deposit per key when short and waits for the credit, answering which step
   it is on; `open --margin` quotes and opens in one step, with `--take-profit-pct` /

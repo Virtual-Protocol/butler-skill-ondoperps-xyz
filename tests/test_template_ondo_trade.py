@@ -348,7 +348,7 @@ class OndoTradeTest(unittest.TestCase):
         code = DUTY.read_text()
         used = set(re.findall(r'bevo\.(?:done|notify|status)\("(\w+)"', code))
         used |= {"deposit_failed", "short", "starting", "depositing", "crediting", "waiting_funds", "deposit_card",
-                 "signing_in"}
+                 "signing_in", "bridging"}
         named = set(RECIPE["notes"]) | set(RECIPE["status"])
         self.assertEqual(sorted(used - named), [])
         self.assertEqual(sorted(set(RECIPE["params"]["properties"]) - set(re.findall(r'PARAMS\.get\("(\w+)"\)', code))), [])

@@ -90,6 +90,9 @@ class FakeButler:
         self.trades = []            # acp trade argv, in order
         self.ledger = {}            # idempotency key -> the trade ledger's row, as `bevo-read request --route trade`
         self.trade_answer = None    # a callable(argv) -> answer, to stand in for a refusal
+        self.wallets = []           # `bevo-wallet list` rows: a duty's own wallet, with balances
+        self.sends = []             # bevo-wallet withdraw argv, in order
+        self.transfers = {}         # idempotency key -> the transfer ledger's row
 
     def approve(self, waiting, key=None):
         with open(waiting["messageFile"]) as f:
@@ -123,8 +126,20 @@ class FakeButler:
                 return {"status": "executed", "executed": True}
             self.ledger[key] = {"state": "manual", "approvalStatus": "pending"}
             return {"status": "manual_signing_required", "approvalId": len(self.ledger)}
+        if argv[:2] == ["bevo-wallet", "list"]:
+            return {"wallets": json.loads(json.dumps(self.wallets)), "count": len(self.wallets), "cap": 200}
+        if argv[:2] == ["bevo-wallet", "withdraw"]:
+            # A duty's own wallet sends to any address hands-free (bevo-server, 2026-10-13).
+            self.sends.append(argv)
+            key = opt("--idempotency-key")
+            if key in self.transfers:
+                return {"status": "replayed", "code": "IDEMPOTENT_IN_FLIGHT"}
+            self.transfers[key] = {"state": "executed"}
+            return {"status": "executed", "txHash": "0x" + "ab" * 32}
         if argv[:2] == ["bevo-read", "request"] and "--route" in argv and opt("--route") == "trade":
             return self.ledger.get(argv[2]) or {"state": "not_found"}
+        if argv[:2] == ["bevo-read", "request"] and "--route" in argv and opt("--route") == "transfer":
+            return self.transfers.get(argv[2]) or {"state": "not_found"}
         if argv[:2] == ["bevo-read", "request"]:
             # As Butler's server answers `bevo-read request`: the card's state is `approvalStatus`.
             if argv[2] not in self.cards:

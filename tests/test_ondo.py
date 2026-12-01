@@ -614,6 +614,86 @@ class ForDutiesTest(OndoTest):
         keys = {t[t.index("--idempotency-key") + 1] for t in self.butler.trades}
         self.assertEqual(keys, {"d1:setup:deposit:0"})
 
+    def duty_wallet(self, base="0", eth="0"):
+        self.butler.wallets = [{"walletId": "w-duty", "address": self.ondo.checksum(OWNER), "boundDutyId": "d1",
+                                "status": "active", "chainType": "ethereum",
+                                "balances": [{"chainId": 8453, "symbol": "USDC", "amount": base},
+                                             {"chainId": 1, "symbol": "USDC", "amount": eth}]}]
+
+    def balance(self, chain, amount):
+        for b in self.butler.wallets[0]["balances"]:
+            if b["chainId"] == chain:
+                b["amount"] = amount
+
+    def test_a_duty_wallet_bridges_to_itself_then_sends_to_ondo_with_no_card(self):
+        self.broke()
+        self.duty_wallet(base="30")
+        got = self.ready(deposit="25")
+        self.assertEqual(got["status"], "bridging")
+        bridge = self.butler.trades[0]
+        opt = lambda argv, name: argv[argv.index(name) + 1] if name in argv else None
+        # To the wallet's own address on Ethereum: no --recipient, so no card.
+        self.assertEqual((opt(bridge, "--chain-in"), opt(bridge, "--chain-out"), opt(bridge, "--amount-in"),
+                          opt(bridge, "--recipient")), ("8453", "1", "25", None))
+        self.assertEqual(self.ready(deposit="25")["status"], "bridging")  # the bridge ran; USDC not on Ethereum yet
+        self.balance(8453, "5")
+        self.balance(1, "24.80")
+        got = self.ready(deposit="25")
+        self.assertEqual((got["status"], got["depositUsd"]), ("depositing", 24.8))
+        send = self.butler.sends[0]
+        self.assertEqual((opt(send, "--wallet"), opt(send, "--to"), opt(send, "--chain-id"), opt(send, "--amount")),
+                         ("w-duty", self.fake.deposit_addresses[0]["address"], "1", "24.8"))
+        self.assertEqual(self.ready(deposit="25")["status"], "crediting")
+        self.fake.balance["availableMargin"] = "24.6"
+        self.assertEqual(self.ready(need="20", deposit="25")["status"], "ready")
+        self.assertEqual((len(self.butler.trades), len(self.butler.sends)), (1, 1))
+        self.assertTrue(all("--recipient" not in t for t in self.butler.trades))
+
+    def test_a_duty_wallet_already_on_ethereum_sends_without_bridging(self):
+        self.broke()
+        self.duty_wallet(eth="30")
+        self.assertEqual(self.ready(deposit="25")["status"], "depositing")
+        self.assertEqual((self.butler.trades, len(self.butler.sends)), ([], 1))
+        self.assertEqual(self.butler.sends[0][self.butler.sends[0].index("--amount") + 1], "25")
+
+    def test_a_duty_wallet_with_nothing_yet_waits_and_never_resends(self):
+        self.broke()
+        self.duty_wallet()
+        self.assertEqual(self.ready()["status"], "waiting_funds")
+        self.assertEqual((self.butler.trades, self.butler.sends), ([], []))
+        self.duty_wallet(eth="60")
+        self.ready()
+        os.remove(self.ondo.READY_FILE)
+        self.ready()
+        keys = {s[s.index("--idempotency-key") + 1] for s in self.butler.sends}
+        self.assertEqual(keys, {"d1:setup:deposit:0"})
+
+    def test_a_duty_on_the_main_wallet_still_deposits_in_one_bridge_to_ondo(self):
+        self.broke()
+        self.ondo.ON_MAIN = True
+        self.duty_wallet(eth="60")
+        self.ondo.ready(OWNER, "50", None, "m1", True)
+        self.assertEqual(self.butler.sends, [])
+        self.assertIn("--recipient", self.butler.trades[0])
+
+    def test_platforms_are_refreshed_after_a_change_and_after_a_credit_never_after_a_replay(self):
+        spawned = []
+        self.ondo._spawn = spawned.append
+        self.ready()
+        self.assertEqual(spawned, [])  # nothing changed: no deposit, no order
+        args = ["open", "--market", "NVDA", "--side", "long", "--margin", "20", "--leverage", "2", "--key", "d1:open:0"]
+        self.ondo.main(args)
+        self.assertEqual(spawned, [["bevo-platforms", "sync", "--venue", self.ondo.HUB_NAME, "--wallet", self.ondo.checksum(OWNER)]])
+        self.ondo.main(args)
+        self.assertEqual(len(spawned), 1)
+        self.broke()
+        self.duty_wallet(eth="60")
+        self.ready(key="d1:s2")
+        self.fake.balance["availableMargin"] = "60"
+        self.ready(key="d1:s2")
+        self.ready(key="d1:s2")
+        self.assertEqual(len(spawned), 2)
+
     def test_position_works_out_the_result_on_margin_and_on_price_and_the_fills_since(self):
         self.ready()
         self.fake.positions = [{"market": "NVDA-USD.P", "direction": "long", "netQuantity": "1", "averageEntryPrice": "100",

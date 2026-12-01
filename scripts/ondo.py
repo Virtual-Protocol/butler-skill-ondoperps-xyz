@@ -2339,6 +2339,31 @@ def _ensure_withdrawal_address(owner):
     return True
 
 
+# ---- the Platforms row, refreshed when this skill changed the balance ------------------
+
+# The hub installs the skill under its name: the folder above scripts/.
+HUB_NAME = os.path.basename(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))) or "ondoperps-xyz"
+
+
+def _spawn(argv):
+    subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                     start_new_session=True)
+
+
+def refresh_platforms(owner):
+    """Re-read this venue for this wallet into the owner's Platforms tab now, in the background,
+    instead of at the hourly sync. Best effort: an image without the narrowed sync, or a skill not
+    installed from the hub, refreshes nothing, and the hourly sync still covers it."""
+    try:
+        _spawn(["bevo-platforms", "sync", "--venue", HUB_NAME, "--wallet", checksum(owner)])
+    except OSError:
+        pass
+
+
+# Actions that change what the account holds, once Ondo has them.
+BALANCE_ACTIONS = ("open", "close", "cancel", "stops", "withdraw", "open-batch", "twap", "twap-cancel")
+
+
 # ---- for duties: the steps every Ondo duty needs, each safe to run on every tick --------
 
 READY_CREDIT_WAIT_S = 90 * 60
@@ -2347,9 +2372,10 @@ READY_DEPOSIT_OVER = Decimal("1.03")
 READY_WAIT_CODES = ("pocket_pending", "pocket_empty", "wallet_short", "INSUFFICIENT_FUNDS")
 
 
-def _ledger_fate(key):
-    """What became of an acp send, as `bevo.settled` reads the same ledger row."""
-    row = _butler(["bevo-read", "request", key, "--route", "trade", "--json"])
+def _ledger_fate(key, route="trade"):
+    """What became of an acp trade (`trade`) or a wallet send (`transfer`), as `bevo.settled`
+    reads the same ledger row."""
+    row = _butler(["bevo-read", "request", key, "--route", route, "--json"])
     if not row:
         return "waiting"
     state, card = row.get("state") or row.get("status"), row.get("approvalStatus")
@@ -2384,9 +2410,6 @@ def ready(owner, need, deposit, key, accept_terms=False):
     bal = call(owner, "GET", "/v1/perps/balance")
     available = D(bal["availableMargin"])
     out = {"availableUsd": _usd_down(available), "needUsd": float(need_usd)}
-    if available >= need_usd:
-        return {"status": "ready", **out}
-
     slot = f"{owner}:{key}"
     book = _read_json(READY_FILE) or {}
     mine = book.get(slot) or {}
@@ -2395,10 +2418,18 @@ def ready(owner, need, deposit, key, accept_terms=False):
         book[slot] = mine
         _write_private(READY_FILE, book)
 
+    if available >= need_usd:
+        if mine.get("sent") and not mine.get("refreshed"):
+            # The deposit is credited: the Platforms row shows it now, not at the hourly sync.
+            mine["refreshed"] = True
+            save()
+            refresh_platforms(owner)
+        return {"status": "ready", **out}
+
     sent = mine.get("sent")
     if sent:
         out["depositUsd"] = sent["amount"]
-        fate = _ledger_fate(sent["key"])
+        fate = _ledger_fate(sent["key"], sent.get("route", "trade"))
         if fate == "approval":
             return {"status": "deposit_card", **out}
         if fate == "waiting":
@@ -2415,6 +2446,10 @@ def ready(owner, need, deposit, key, accept_terms=False):
 
     amount = (_positive(deposit, "--deposit") if deposit is not None
               else max(_ceil((need_usd - available) * READY_DEPOSIT_OVER, Decimal("0.01")), Decimal(1)))
+    wallet = _duty_wallet(owner)
+    if wallet is not None:
+        return _deposit_from_duty_wallet(owner, key, amount, wallet, mine, save, out)
+    # A chat, or a duty on the main wallet: one bridge straight to Ondo's address, which is a card.
     attempt = int(mine.get("attempt") or 0)
     send_key = f"{key}:deposit:{attempt}"
     plan = deposit_plan(owner, _text(amount))
@@ -2437,6 +2472,109 @@ def ready(owner, need, deposit, key, accept_terms=False):
         return {"status": "deposit_card" if state == "manual_signing_required" else "depositing", **out}
     return {"status": "deposit_failed", "why": str(got.get("error") or got.get("message") or state or code or
                                                    "the send was refused")[:200], **out}
+
+
+def _placed(got):
+    """An acp trade's or a wallet send's answer: `placed` (sent, or a card filed), `unknown`
+    (nothing known, the same key goes again), `wait` (it filed nothing: the wallet lacks the
+    money yet) or `refused`."""
+    state, code = got.get("status"), got.get("code")
+    if not got or state in ("unknown_outcome", "not_found"):
+        return "unknown"
+    if code in READY_WAIT_CODES:
+        return "wait"
+    if (got.get("executed") or got.get("asked") or got.get("ok") or code == "IDEMPOTENT_IN_FLIGHT"
+            or state in ("accepted", "executed", "manual_signing_required", "unknown", "replayed")
+            or code == "IDEMPOTENT_UNKNOWN_OUTCOME"):
+        return "placed"
+    return "refused"
+
+
+def _why(got, fallback):
+    return str(got.get("error") or got.get("message") or got.get("status") or got.get("code") or fallback)[:200]
+
+
+def _duty_wallet(owner):
+    """The duty's own Butler wallet behind `owner`, with its live balances; None anywhere else
+    (a chat, or a duty on the owner's main wallet)."""
+    if not IN_DUTY or ON_MAIN:
+        return None
+    got = _butler(["bevo-wallet", "list", "--fresh", "--json"])
+    for w in got.get("wallets") or []:
+        if str(w.get("address") or "").lower() == owner and w.get("boundDutyId") and w.get("status") != "archived":
+            return w
+    return None
+
+
+def _usdc_on(wallet, chain_id):
+    total = Decimal(0)
+    for b in wallet.get("balances") or []:
+        if str(b.get("symbol") or "").upper() == "USDC" and b.get("chainId") == chain_id:
+            total += D(b.get("amount") or 0)
+    return _floor(total, Decimal("0.01"))
+
+
+def _deposit_from_duty_wallet(owner, key, amount, wallet, mine, save, out):
+    """A duty's own wallet moves its money in with no card: a send from its wallet to any address
+    runs hands-free (bevo-server, 2026-10-13), where an acp trade naming another --recipient
+    always asks. So the funding card's USDC on Base is first bridged to the wallet's OWN address on
+    Ethereum, and Ethereum USDC is then sent to Ondo's deposit address."""
+    bridge = mine.get("bridge")
+    if bridge:
+        fate = _ledger_fate(bridge["key"])
+        if fate == "approval":
+            return {"status": "deposit_card", **out}
+        if fate == "dropped":
+            return {"status": "deposit_failed", "why": "the move to Ethereum was declined or failed", **out}
+        if fate == "again":
+            mine.update(bridge=None, attempt=int(mine.get("attempt") or 0) + 1)
+            save()
+            return {"status": "waiting_funds", **out}
+        if fate == "waiting":
+            return {"status": "bridging", **out}
+    eth = _usdc_on(wallet, 1)
+    attempt = int(mine.get("attempt") or 0)
+    if eth >= 1:
+        send = min(amount, eth)
+        plan = deposit_plan(owner, _text(send))
+        send_key = f"{key}:deposit:{attempt}"
+        got = _butler(["bevo-wallet", "withdraw", "--wallet", str(wallet["walletId"]), "--amount", _text(send),
+                       "--token", "usdc", "--to", plan["depositAddress"], "--chain-id", str(plan["chainId"]),
+                       "--idempotency-key", send_key, "--json"], timeout=300)
+        out["depositUsd"] = float(send)
+        verdict = _placed(got)
+        if verdict == "unknown":
+            return {"status": "depositing", **out}
+        if verdict == "wait":
+            mine["attempt"] = attempt + 1
+            save()
+            return {"status": "waiting_funds", **out}
+        if verdict == "refused":
+            return {"status": "deposit_failed", "why": _why(got, "the send was refused"), **out}
+        mine["sent"] = {"key": send_key, "route": "transfer", "amount": float(send), "at": time.time()}
+        save()
+        return {"status": "deposit_card" if got.get("status") == "manual_signing_required" else "depositing", **out}
+    if bridge:
+        return {"status": "bridging", **out}  # bridged: its USDC is still on its way to Ethereum
+    base = _usdc_on(wallet, 8453)
+    if base < 1:
+        return {"status": "waiting_funds", **out}  # the funding card's USDC has not landed yet
+    move = min(amount, base)
+    bridge_key = f"{key}:bridge:{attempt}"
+    got = _butler(["acp", "trade", "--token-in", "usdc", "--amount-in", _text(move), "--token-out", "usdc",
+                   "--chain-in", "8453", "--chain-out", "1", "--idempotency-key", bridge_key], timeout=300)
+    verdict = _placed(got)
+    if verdict == "unknown":
+        return {"status": "bridging", **out}
+    if verdict == "wait":
+        mine["attempt"] = attempt + 1
+        save()
+        return {"status": "waiting_funds", **out}
+    if verdict == "refused":
+        return {"status": "deposit_failed", "why": _why(got, "the move to Ethereum was refused"), **out}
+    mine["bridge"] = {"key": bridge_key, "amount": float(move), "at": time.time()}
+    save()
+    return {"status": "deposit_card" if got.get("status") == "manual_signing_required" else "bridging", **out}
 
 
 def _fill_time(value):
@@ -2746,7 +2884,9 @@ def main(argv):
             out["mainWallet"] = ("This duty trades the owner's own Ondo account from their main wallet: say so in "
                                  "the duty's first note (references/duty.md, On the main wallet)")
     if IN_DUTY and out.get("needsApproval") and out.get("typedDataFile"):
-        return _hands_free(owner, out)
+        out = _hands_free(owner, out)
+    if out.get("done") and out.get("action") in BALANCE_ACTIONS and not out.get("replayed"):
+        refresh_platforms(owner)
     return out
 
 

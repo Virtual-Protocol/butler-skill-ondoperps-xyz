@@ -11,10 +11,12 @@ It checks once a minute. Setup starts when the program does, the moment the owne
 funding card, not on the first tick.
 
 - **Ready.** The helper's `ready` signs the wallet in to Ondo (accepting Ondo's terms, with no card
-  in a duty filed with `"autoExecute": true`), sends `DEPOSIT_USD` from the duty wallet once when
-  the account cannot cover a trade, and waits for Ondo's credit, about five minutes. A send the
-  wallet cannot cover yet (the funding still on its way) is tried again later. It never deposits a
-  second time.
+  in a duty filed with `"autoExecute": true`), and when the account cannot cover a trade moves
+  `DEPOSIT_USD` in, with no card: the duty wallet bridges its funding-card USDC from Base to its own
+  address on Ethereum, then sends it to the account's Ethereum deposit address (a send from a duty's
+  own wallet runs hands-free; a trade naming another address would ask). Then it waits for Ondo's
+  credit, about five minutes. A step the wallet cannot cover yet is tried again later. It never
+  deposits a second time.
 - **Entry.** `ENTRY: now` opens at once. `below` waits until Ondo's price is at or under
   `ENTRY_PRICE` (buy the dip), `above` until it is at or over it (a breakout).
 - **Open.** One `open --margin` with `MARKET`, `SIDE`, `MARGIN_USD` and `LEVERAGE`, at the market

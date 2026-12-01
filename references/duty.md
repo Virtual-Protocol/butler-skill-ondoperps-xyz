@@ -127,12 +127,16 @@ python3 <ONDO_SCRIPTS>/ondo.py ready --need <USD> --key <duty>:setup --accept-te
 is what to send in when the account is short (the owner's figure; the shortfall plus 3% if
 left out). It signs the wallet in (opening its account, making the API key, adding the
 withdrawal address), sends **one** deposit from the wallet ever per `--key`, and then only
-reads until Ondo credits it. Its `status`:
+reads until Ondo credits it. From a duty's own wallet the deposit needs no card: it bridges the
+funding card's USDC from Base to the wallet's own address on Ethereum, then sends it to Ondo's
+deposit address (a send from a duty's own wallet runs hands-free; an `acp trade` naming another
+`--recipient` always asks). On the main wallet it is one bridge straight to Ondo, a card. Never
+deposit with your own `acp trade --recipient` in a duty. Its `status`:
 
 | `status` | Do |
 | --- | --- |
 | `ready` | trade |
-| `signing_in`, `depositing`, `crediting`, `waiting_funds` (the funding card's USDC not in the wallet yet), `deposit_card` | trade nothing this tick; the next tick carries on |
+| `signing_in`, `bridging` (the wallet's USDC moving to Ethereum), `depositing`, `crediting`, `waiting_funds` (the funding card's USDC not in the wallet yet), `deposit_card` | trade nothing this tick; the next tick carries on |
 | `deposit_failed`, `short` (credited money still short after 90 minutes) | stop: note `why` and finish |
 
 The shape, with `ready` called **once above the loop as well as in it**. Called only in the
