@@ -132,7 +132,8 @@
     "signing_in": "Ondo sign-in awaits your approval",
     "waiting_entry": "{MARKET} at {price} · waiting for {ENTRY} {ENTRY_PRICE} · check {next}",
     "retrying": "Open did not fill · next try {next}",
-    "bridging": "Moving the funds to Ethereum for Ondo · next check {next}"
+    "bridging": "Moving the funds to Ethereum for Ondo · next check {next}",
+    "withdrawal_address": "Adding this wallet as its Ondo withdrawal address · next check {next}"
   },
   "notes": {
     "main_wallet": "This duty trades your own Ondo account from your main wallet",

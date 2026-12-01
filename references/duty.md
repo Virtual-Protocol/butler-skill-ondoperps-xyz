@@ -140,7 +140,7 @@ deposit with your own `acp trade --recipient` in a duty. Its `status`:
 | `status` | Do |
 | --- | --- |
 | `ready` | trade |
-| `signing_in`, `bridging` (the wallet's USDC moving to Ethereum), `depositing`, `crediting`, `waiting_funds` (the funding card's USDC not in the wallet yet), `deposit_card` | trade nothing this tick; the next tick carries on |
+| `signing_in`, `withdrawal_address` (the wallet becoming its account's withdrawal address, before any deposit), `bridging` (the wallet's USDC moving to Ethereum), `depositing`, `crediting`, `waiting_funds` (the funding card's USDC not in the wallet yet), `deposit_card` | trade nothing this tick; the next tick carries on |
 | `deposit_failed`, `short` (credited money still short after 90 minutes) | stop: note `why` and finish |
 
 The shape, with `ready` called **once above the loop as well as in it**. Called only in the

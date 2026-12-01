@@ -368,7 +368,7 @@ def _http(method, path, body=None, token=None, api_key=None, timeout=20):
         headers["Content-Type"] = "application/json"
     if token:
         headers["Authorization"] = f"Bearer {token}"
-    elif api_key:
+    if api_key:
         stamp = str(int(time.time() * 1000))
         headers.update({"ONDO-KEY-ID": api_key["keyId"], "ONDO-TIMESTAMP": stamp,
                         "ONDO-SIGN": hmac.new(api_key["secret"].encode(), (stamp + method + path + raw).encode(),
@@ -468,13 +468,16 @@ def call(owner, method, path, body=None, session_only=False):
     Ondo refused the credential, which means it did not take it. A key Ondo no longer knows, or
     no longer lets do this, is dropped and one new key is made in its place."""
     if session_only:
+        # The key's headers ride along: Ondo authenticates by the session where it takes no key, and
+        # Cloudflare challenges a session-only request from Butler's servers (staging, 2026-12-01).
+        key = _account_signed_in(owner).get("apiKey") or None
         try:
-            return _http(method, path, body, token=_session_token(owner))
+            return _http(method, path, body, token=_session_token(owner), api_key=key)
         except ApiError as e:
             if e.status != 401:
                 raise
             _save_session(owner, token=None)
-            return _http(method, path, body, token=_session_token(owner))
+            return _http(method, path, body, token=_session_token(owner), api_key=key)
     for attempt in range(2):
         key = _api_key(owner)
         try:
@@ -2444,6 +2447,14 @@ def ready(owner, need, deposit, key, accept_terms=False):
             return {"status": "short", **out}
         return {"status": "crediting", **out}
 
+    # Nothing goes in that cannot come back out: the wallet is its account's withdrawal address first.
+    try:
+        added = _ensure_withdrawal_address(owner)
+    except (Refused, ApiError) as e:
+        return {"status": "withdrawal_address", "why": str(e)[:200], **out}
+    if added is not True:
+        return {"status": "withdrawal_address", "why": "the card adding it is with the owner", **out,
+                **{k: added[k] for k in ("needsApproval", "key", "card", "check", "next", "messageFile") if k in added}}
     amount = (_positive(deposit, "--deposit") if deposit is not None
               else max(_ceil((need_usd - available) * READY_DEPOSIT_OVER, Decimal("0.01")), Decimal(1)))
     wallet = _duty_wallet(owner)

@@ -99,8 +99,10 @@ class FakeOndo:
     def __call__(self, method, path, body=None, token=None, api_key=None, timeout=20):
         self.calls.append((method, path, body))
         self.auth.append("session" if token else "api-key" if api_key else None)
+        self.both = getattr(self, "both", []) + ([path] if token and api_key else [])
         mod = self.mod
-        if api_key and path.startswith(self.SESSION_PATHS):
+        # As Ondo answers (live, 2026-12-01): a key alone is refused there; with a session it authenticates by the session.
+        if api_key and not token and path.startswith(self.SESSION_PATHS):
             raise mod.ApiError("key_not_allowed_for_action", "api keys cannot be used with this end-point", 403)
         if api_key and path.startswith(self.TRANSFER_PATHS) and "transfer" not in self.key_scopes.get(api_key["keyId"], []):
             raise mod.ApiError("key_doesnt_have_scope", "no transfer scope", 403)
@@ -595,6 +597,11 @@ class ForDutiesTest(OndoTest):
         self.ondo.IN_DUTY = False
         self.butler.approve(self.ondo.login(OWNER, True))
         self.ondo.login(OWNER, True)
+        # First the wallet becomes its account's withdrawal address: a card in a chat.
+        address = self.ondo.ready(OWNER, "50", None, "c1")
+        self.assertEqual((address["status"], address["needsApproval"]), ("withdrawal_address", True))
+        self.assertEqual(self.butler.trades, [])
+        self.butler.approve(address)
         self.assertEqual(self.ondo.ready(OWNER, "50", None, "c1")["status"], "deposit_card")
         self.assertEqual(self.ondo.ready(OWNER, "50", None, "c1")["status"], "deposit_card")
         self.butler.ledger["c1:deposit:0"] = {"state": "manual", "approvalStatus": "rejected"}
@@ -675,6 +682,35 @@ class ForDutiesTest(OndoTest):
         self.ondo.ready(OWNER, "50", None, "m1", True)
         self.assertEqual(self.butler.sends, [])
         self.assertIn("--recipient", self.butler.trades[0])
+
+    def test_nothing_is_deposited_until_the_wallet_is_its_accounts_withdrawal_address(self):
+        # Staging, 2026-12-01: Cloudflare blocked adding the address, the deposit went in anyway,
+        # and the duty's delete could never bring the money back out.
+        self.broke()
+        self.duty_wallet(eth="60")
+        real = self.ondo._http
+
+        def blocked(method, path, body=None, token=None, api_key=None, timeout=20):
+            if "address_book/" in path:
+                raise self.ondo.Refused("Ondo Perps answered 403 with something that is not JSON; nothing is known from it")
+            return real(method, path, body, token=token, api_key=api_key, timeout=timeout)
+        self.ondo._http = blocked
+        got = self.ready()
+        self.assertEqual(got["status"], "withdrawal_address")
+        self.assertIn("403", got["why"])
+        self.assertEqual((self.butler.trades, self.butler.sends), ([], []))
+        self.ondo._http = real
+        self.assertEqual(self.ready()["status"], "depositing")
+        self.assertEqual(self.fake.address_book[0]["withdrawalAddress"], self.ondo.checksum(OWNER))
+
+    def test_session_only_calls_carry_the_key_headers_so_cloudflare_lets_them_through(self):
+        self.ready()
+        self.fake.address_book.clear()
+        self.fake.both = []
+        self.ondo._ensure_withdrawal_address(OWNER)
+        # The address-book read runs on the key alone; the two session-only calls carry both.
+        self.assertEqual(self.fake.both, ["/v1/auth/erc-4361/address_book/get_challenge",
+                                          "/v1/auth/erc-4361/address_book/complete_challenge"])
 
     def test_platforms_are_refreshed_after_a_change_and_after_a_credit_never_after_a_replay(self):
         spawned = []
