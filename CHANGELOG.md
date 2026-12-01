@@ -15,10 +15,14 @@
   Ondo's Cloudflare edge challenges `provision_address` under the session and lets it through
   on the key (staging, 2026-12-01). With no such key yet and the session live, the key is made
   then, with no card.
-- A withdrawal, and the check that its key has not already filed one, are sent on the API key
-  only, as a deposit address is. With a trade-only key and a live session the new key is made
-  first, before any card. A duty's teardown whose vault holds only a trade-only key still
-  withdraws on the session, since it can keep no new key.
+- Every action at Ondo is made on the API key, never the session, even while it lasts:
+  reads, orders, stops, TWAPs, leverage, deposit addresses, the address book, withdrawals and
+  the portfolio script. Ondo's session (about a day long) is used only where Ondo refuses any
+  key: making the key, accepting the terms, and adding a withdrawal address. Nothing is done
+  at Ondo without the key: `login` refuses when Ondo gives none (a retry while the sign-in
+  lasts makes it with no card), a trade-only key from 0.1.0 is replaced first, and a duty's
+  teardown, which can keep no new key, does nothing without one. `status` answers `apiKey` in
+  place of `session`. Checked live, every endpoint the helper uses (2026-12-01).
 - A new deposit address is taken from Ondo's answer as it is: its `chain` label
   (`avax-c-chain`, whatever network was asked for) is ignored, since it is one EVM address
   Ondo credits on Ethereum. The account's list is read only to reuse an address it has.

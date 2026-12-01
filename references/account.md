@@ -83,9 +83,9 @@ the wallet the account belongs to - and nowhere else. It can take up to three ca
 the helper says which is waiting:
 
 1. A sign-in, only when Ondo's session has run out and either this is the first
-   withdrawal (Ondo adds the withdrawal address only under its session) or the key is an
-   old trade-only one. `withdraw` says to run `login`; after it, the same `withdraw` again.
-   The withdrawal itself always goes on the API key, never the session.
+   withdrawal (Ondo adds the withdrawal address only under its session) or there is no
+   API key. `withdraw` says to run `login`; after it, the same `withdraw` again. The
+   withdrawal itself always goes on the API key, never the session.
 2. Their approval of the withdrawal itself (`SKILL.md` step 9), always.
 3. The withdrawal address, the first time only: `confirm` answers `needsApproval` with a
    `card` line; after they approve it, the same `confirm` again.
@@ -154,9 +154,8 @@ python3 ~/skills/ondoperps-xyz/scripts/portfolio.py positions --address <WALLET>
 {"ok":true,"status":"done","data":{"wallet":"0x1111...","asOf":"2026-11-26T05:00:00Z","currency":"USD","valueUsd":152.4,"availableUsd":101.25,"positions":[{"id":"NVDA-USD.P","market":"NVDA-USD.P","outcome":null,"side":"short","size":3,"unit":"NVDA","entryPrice":100,"markPrice":99.2,"valueUsd":297.6,"pnlUsd":2.4,"details":[{"label":"Leverage","value":"5"}]}],"orders":[]}}
 ```
 
-Ondo shows an account only to its own sign-in, so the script reads under the session the
-helper keeps in the vault for that wallet (the API key when the session has run
-out). Its code is in the same file: `get_balances`, `get_positions` and
+Ondo shows an account only to its own credential, so the script reads on the API key the
+helper keeps in the vault for that wallet, never the session. Its code is in the same file: `get_balances`, `get_positions` and
 `get_open_orders` are the three reads, `to_portfolio` maps them, and the subcommands
 `balances`, `positions` and `orders` print one read each.
 
@@ -174,7 +173,7 @@ out). Its code is in the same file: `get_balances`, `get_positions` and
 | Answer | Meaning |
 | --- | --- |
 | `status: "not_used"` | this butler never opened an Ondo account for the wallet |
-| `NO_CREDENTIAL` | the sign-in has run out and there is no API key, or the vault is not restored yet: `login` |
+| `NO_CREDENTIAL` | there is no API key, or the vault is not restored yet: `login` |
 | `CREDENTIAL_INVALID` | Ondo no longer takes the sign-in: `login` |
 | `RATE_LIMITED`, `VENUE_DOWN` | Ondo is busy or down; the next sync reads it again |
 | `BAD_ARGS`, `UNEXPECTED` | as written |

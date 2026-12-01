@@ -95,37 +95,31 @@ class ReadTest(unittest.TestCase):
         self.assertEqual(code, 0)
         return json.loads(out.getvalue()), http
 
-    def test_a_signed_in_wallet_is_read_under_its_session(self):
+    def test_a_signed_in_wallet_is_read_on_its_api_key_even_while_the_session_lasts(self):
         got, http = self.run_main(LIVE, {"/v1/perps/balance": BALANCE, "/v1/perps/positions": [POSITION],
                                          "/v1/perps/orders": ORDERS[:1]})
         self.assertEqual((got["ok"], got["status"], got["data"]["valueUsd"]), (True, "done", 152.4))
         self.assertEqual(len(got["data"]["orders"]), 2)
-        self.assertEqual({tuple(auth) for _, auth in http.seen}, {("token",)})
+        self.assertEqual({tuple(auth) for _, auth in http.seen}, {("api_key",)})
 
     def test_a_wallet_with_no_account_here_is_not_used(self):
         got, http = self.run_main({}, {})
         self.assertEqual(got, {"ok": True, "status": "not_used"})
         self.assertEqual(http.seen, [])
 
-    def test_a_lapsed_session_reads_on_the_trade_only_key(self):
+    def test_a_lapsed_session_reads_on_the_key_too(self):
         got, http = self.run_main({**LIVE, "expirationSecs": 1}, {"/v1/perps/balance": BALANCE})
         self.assertEqual(got["status"], "done")
         self.assertEqual({tuple(auth) for _, auth in http.seen}, {("api_key",)})
 
-    def test_a_session_ondo_ended_early_falls_back_to_the_key(self):
-        def answers(path, auth):
-            return ondo.ApiError("unauthorized", "expired", 401) if "token" in auth else BALANCE if "balance" in path else []
-        got, _ = self.run_main(LIVE, answers)
-        self.assertEqual((got["status"], got["data"]["valueUsd"]), ("done", 152.4))
-
-    def test_no_way_to_read_is_no_credential(self):
-        for session, state in (({"termsAccepted": True}, "ok"), ({}, "pending")):
+    def test_no_key_is_no_credential_even_with_a_live_session(self):
+        for session, state in (({"termsAccepted": True}, "ok"), ({}, "pending"), ({**LIVE, "apiKey": None}, "ok")):
             got, _ = self.run_main(session, {}, state=state)
             self.assertEqual((got["ok"], got["error"]["code"]), (False, "NO_CREDENTIAL"))
 
     def test_ondo_s_refusals_map_to_the_contract_s_codes(self):
         for status, code in ((429, "RATE_LIMITED"), (503, "VENUE_DOWN"), (403, "CREDENTIAL_INVALID"), (400, "UNEXPECTED")):
-            got, _ = self.run_main({**LIVE, "apiKey": None}, {"/v1/perps/balance": ondo.ApiError("x", "y", status)})
+            got, _ = self.run_main(LIVE, {"/v1/perps/balance": ondo.ApiError("x", "y", status)})
             self.assertEqual((got["ok"], got["status"], got["data"], got["error"]["code"]), (False, "error", None, code))
         got, _ = self.run_main(LIVE, {"/v1/perps/balance": ondo.Refused("cannot reach Ondo Perps")})
         self.assertEqual(got["error"]["code"], "VENUE_DOWN")

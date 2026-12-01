@@ -61,9 +61,9 @@ their main wallet.
 What signs by itself (with `"autoExecute": true`, as below): `open`, `close`, `stops`,
 `cancel` and `withdraw` are approved at once, as for a duty's own wallet. Ondo's sign-in
 (`login`) is a message, and the main wallet's message is always the owner's card: tell them
-when the duty is filed that they approve its sign-in once. After it, Ondo's API key
-reads, trades, funds and withdraws with no new sign-in; an account Ondo gave no key, or an
-old trade-only key, needs another. The message that makes the wallet the withdrawal address, the first time, is
+when the duty is filed that they approve its sign-in once. After it, everything is done on Ondo's API key
+with no new sign-in; an account with no key, or an old trade-only one, needs another once
+the sign-in has run out. Without the key the duty does nothing at Ondo. The message that makes the wallet the withdrawal address, the first time, is
 a card too. Each such answer is `needsApproval: true`, and its card is already with the
 owner: never run its `card` line. Note it with `bevo.fail()`, and run the same command again
 on a later tick: it finishes once they approve.
@@ -88,8 +88,9 @@ on a later tick: it finishes once they approve.
 In a duty filed with `"autoExecute": true`:
 
 - `login --accept-terms` signs in at once and answers `done: true`. Run it once, in the
-  duty's first tick, when `status` answers `action: open-account`. A lapsed session is
-  signed in again by the helper, unasked.
+  duty's first tick, when `status` answers `action: open-account`. It makes the API key
+  every action runs on; if Ondo gives none, `login` refuses and nothing is traded: run it
+  again on a later tick. A duty with no key signs in again by itself to make one.
 - `open`, `close`, `stops`, `cancel` and `withdraw` are approved by the duty's wallet and
   carried out in the one command: the answer is the result (`done: true`), not a card.
   There is no `card`, `check` or `confirm` step.

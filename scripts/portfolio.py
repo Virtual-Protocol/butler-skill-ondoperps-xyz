@@ -142,26 +142,16 @@ def session_fetch(address, vault=None, http=None):
     session = got.get("session") if isinstance(got.get("session"), dict) else {}
     if not session.get("termsAccepted"):
         return None
-    auths = []
-    if session.get("token") and session.get("expirationSecs", 0) > time.time():
-        auths.append({"token": session["token"]})
-    if session.get("apiKey"):
-        auths.append({"api_key": session["apiKey"]})
-    if not auths:
-        raise Failure("NO_CREDENTIAL", "Ondo's sign-in for this wallet has run out; `ondo.py login` signs in again")
+    # Read on the API key only, as every action is: the session runs out in about a day.
+    key = session.get("apiKey")
+    if not key:
+        raise Failure("NO_CREDENTIAL", "this wallet's Ondo account has no API key; `ondo.py login` makes one")
 
     def fetch(path):
-        while True:
-            try:
-                return http("GET", path, timeout=TIMEOUT, **auths[0])
-            except ondo.ApiError as e:
-                # A session Ondo ended early falls back to the API key, which also reads.
-                if e.status == 401 and len(auths) > 1:
-                    auths.pop(0)
-                    continue
-                raise _failure(e)
-            except ondo.Refused as e:
-                raise _failure(e)
+        try:
+            return http("GET", path, timeout=TIMEOUT, api_key=key)
+        except (ondo.ApiError, ondo.Refused) as e:
+            raise _failure(e)
     return fetch
 
 

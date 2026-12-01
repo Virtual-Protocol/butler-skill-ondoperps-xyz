@@ -69,9 +69,10 @@ class VenueTest(unittest.TestCase):
         """A duty wallet that has an Ondo account, as its own duty left it in the vault."""
         self.vault("set", DUTY, send=json.dumps({"termsAccepted": True, "accountId": "42", "token": "jwt",
                                                   "expirationSecs": int(time.time()) + 3600,
-                                                  "apiKey": {"keyId": "k", "secret": "s"}, **session}))
+                                                  "apiKey": {"keyId": "k", "secret": "s",
+                                                             "scopes": ["trade", "transfer"]}, **session}))
         self.fake.terms = 1
-        self.fake.key_scopes["k"] = ["trade"]
+        self.fake.key_scopes["k"] = ["trade", "transfer"]
 
     def cash(self, usd):
         self.fake.balance = {**self.fake.balance, "marginBalance": usd, "walletBalance": usd, "withdrawableMargin": usd}
@@ -178,20 +179,22 @@ class WithdrawTest(VenueTest):
         self.assertEqual((close["side"], close["size"], close["reduceOnly"]), ("sell", "5", True))
         sent = self.fake.posts("/v1/withdraw")[0][2]
         self.assertEqual((sent["amount"], sent["address"].lower(), sent["network"]), ("249", DUTY, "ethereum"))
-        # The duty's old trade-only key cannot withdraw and a teardown keeps no new key: the session serves.
-        sent_on = [a for c, a in zip(self.fake.calls, self.fake.auth) if c[1] == "/v1/withdraw"]
-        self.assertEqual((sent_on, self.fake.posts("/v1/api_keys")), (["session"], []))
+        # Everything at Ondo is on the duty's key; the session only adds the withdrawal address.
+        on = {a for c, a in zip(self.fake.calls, self.fake.auth) if "address_book/" not in c[1]} - {None}
+        self.assertEqual((on, self.fake.posts("/v1/api_keys")), ({"api-key"}, []))
         self.assertEqual([r["key"] for r in got["moved"]], ["NVDA-USD.P"])
         self.assertEqual([(r["key"], r["valueUsd"]) for r in got["pending"]], [("cash", 249.0)])
 
-    def test_a_duty_with_a_transfer_key_withdraws_on_it_in_teardown(self):
-        self.account(apiKey={"keyId": "kt", "secret": "s", "scopes": ["trade", "transfer"]})
-        self.fake.key_scopes["kt"] = ["trade", "transfer"]
+    def test_a_teardown_with_no_key_that_can_withdraw_does_nothing_at_ondo(self):
+        # A teardown cannot keep a new key, and nothing is done at Ondo on the session.
+        self.account(apiKey={"keyId": "old", "secret": "s"})
+        self.fake.key_scopes["old"] = ["trade"]
         self.cash("50")
-        self.fake.address_book.append({"withdrawalAddress": ondo.checksum(DUTY)})
-        self.cli("withdraw", "--cash")
-        sent_on = [a for c, a in zip(self.fake.calls, self.fake.auth) if c[1] == "/v1/withdraw"]
-        self.assertEqual(sent_on, ["api-key"])
+        self.position()
+        code, got = self.cli("withdraw", "--all")
+        self.assertEqual((code, got), (1, None))
+        self.assertEqual([c for c in self.fake.calls if c[1].startswith(("/v1/perps", "/v1/withdraw", "/v1/account"))], [])
+        self.assertEqual((self.fake.posts("/v1/api_keys"), self.fake.deleted_keys), ([], []))
 
     def test_the_duty_wallet_signs_by_itself_and_only_ondo_s_own_messages(self):
         self.account()
