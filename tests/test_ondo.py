@@ -1389,12 +1389,15 @@ class MoneyTest(OndoTest):
             self.assertEqual(self.ondo.deposit_plan(OWNER, "10")["depositAddress"], first)
         self.assertEqual(len(self.fake.posts("/v1/provision_address")), 1)
 
-    def test_a_listed_address_wins_over_the_provision_answers_chain_label(self):
+    def test_a_new_address_is_taken_from_the_provision_answer_whatever_its_chain_label(self):
         self.signed_in()
-        made = self.fake("POST", "/v1/provision_address", {"deposit_destination": {"id": "42", "wallet": "margin"}})
-        self.assertEqual(made["chain"], "avax-c-chain")
         plan = self.ondo.deposit_plan(OWNER, "25")
-        self.assertEqual((plan["depositAddress"], plan["network"], plan["chainId"]), (made["address"], "ethereum", 1))
+        made = [c for c in self.fake.calls if c[1] == "/v1/provision_address"]
+        self.assertEqual(len(made), 1)
+        self.assertEqual((plan["depositAddress"], plan["network"], plan["chainId"]),
+                         (self.fake.deposit_addresses[0]["address"], "ethereum", 1))
+        lists = [c for c in self.fake.calls if c[1] == "/v1/wallet/deposit_address/list"]
+        self.assertEqual(len(lists), 1)
 
     def test_only_a_row_for_this_network_account_and_margin_wallet_is_reused(self):
         self.signed_in()
@@ -1409,15 +1412,15 @@ class MoneyTest(OndoTest):
         self.assertEqual(self.ondo.deposit_plan(OWNER, "25")["depositAddress"], "0x" + "04" * 20)
         self.assertEqual(self.fake.posts("/v1/provision_address"), [])
 
-    def test_no_listed_address_after_provisioning_is_refused_without_one(self):
+    def test_a_provision_answer_with_no_address_is_refused_without_one(self):
         self.signed_in()
         real = self.fake
         self.ondo._http = lambda method, path, body=None, **kw: (
-            [] if path == "/v1/wallet/deposit_address/list" else real(method, path, body, **kw))
+            {"chain": "avax-c-chain", "address": "not-an-address"} if path == "/v1/provision_address"
+            else real(method, path, body, **kw))
         why = self.refused(self.ondo.deposit_plan, OWNER, "25")
-        self.assertIn("lists no deposit address on ethereum", why)
+        self.assertIn("gave no deposit address on ethereum", why)
         self.assertNotIn("0x", why)
-        self.assertEqual(len(real.posts("/v1/provision_address")), 1)
 
     def test_a_deposit_address_needs_the_session_or_a_key_with_the_transfer_scope(self):
         self.signed_in()
@@ -1427,8 +1430,7 @@ class MoneyTest(OndoTest):
         wallet_calls = [(c[1], a) for c, a in zip(self.fake.calls, self.fake.auth) if c[1] in
                         ("/v1/provision_address", "/v1/wallet/deposit_address/list")]
         self.assertEqual(wallet_calls, [("/v1/wallet/deposit_address/list", "session"),
-                                        ("/v1/provision_address", "api-key"),
-                                        ("/v1/wallet/deposit_address/list", "session")])
+                                        ("/v1/provision_address", "api-key")])
         self.fake.key_scopes["ondoKeyId_1"] = ["trade"]
         self.ondo._save_session(OWNER, apiKey={"keyId": "ondoKeyId_1", "secret": "s", "scopes": ["trade"]})
         self.lapse()

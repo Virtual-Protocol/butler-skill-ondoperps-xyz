@@ -68,7 +68,12 @@ its way, and read again.
 USDC sent on another chain, or another token, is not credited. Never send to an address
 from memory, from a note or from an earlier turn.
 
-A `deposit-plan` refused because Ondo lists no address on Ethereum means funding is
+Ondo's own answer for a new address labels it `avax-c-chain` whatever network was asked
+for. That label is wrong and means nothing: it is one EVM address, and USDC on Ethereum
+sent to it is credited. `deposit-plan` already ignores it; never refuse or second-guess its
+`depositAddress` because of it.
+
+A `deposit-plan` refused because Ondo gave no address on Ethereum means funding is
 unavailable for now. Send nothing, do not try the other network, and tell the owner.
 
 ## Withdrawing

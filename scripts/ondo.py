@@ -2253,17 +2253,19 @@ def deposit_plan(owner, amount):
     account_id = _account_id(owner)
     # Every provision_address call makes a new address and Ondo caps an account at 10
     # (deposit_address_limit_reached), so the account's address on this network is reused.
-    # Ondo's list is the authority on which network an address is credited on: production's
-    # provision answer has named "avax-c-chain" for an address the list files under ethereum,
-    # arbitrum and avalanche alike. Made on the key only: from Butler's servers Ondo's edge
-    # challenges it under the session (2026-12-01).
+    # Made on the key only: from Butler's servers Ondo's edge challenges it under the session
+    # (2026-12-01). Its answer's `chain` is "avax-c-chain" whatever network was asked for; the
+    # address is one EVM address that Ondo credits on Ethereum too, so the label is ignored.
     address = _listed_deposit_address(owner, net, account_id)
     if not address:
-        key_call(owner, "POST", "/v1/provision_address",
-                 {"network": net, "symbol": "USDC", "deposit_destination": {"id": account_id, "wallet": "margin"}})
-        address = _listed_deposit_address(owner, net, account_id)
+        made = key_call(owner, "POST", "/v1/provision_address",
+                        {"network": net, "symbol": "USDC",
+                         "deposit_destination": {"id": account_id, "wallet": "margin"}}) or {}
+        made_address = str(made.get("address") or "") if isinstance(made, dict) else ""
+        if re.fullmatch(r"0x[0-9a-fA-F]{40}", made_address):
+            address = made_address
     if not address:
-        raise Refused(f"Ondo lists no deposit address on {net} for this account; nothing can be sent. Do not send "
+        raise Refused(f"Ondo gave no deposit address on {net} for this account; nothing can be sent. Do not send "
                       "USDC anywhere or try another network: tell the owner funding is unavailable for now")
     return {"depositAddress": address, "network": net, "chainId": CHAIN_IDS[net], "token": "usdc",
             "amountUsd": float(usdc),

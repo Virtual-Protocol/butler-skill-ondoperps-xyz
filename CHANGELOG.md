@@ -15,6 +15,9 @@
   Ondo's Cloudflare edge challenges `provision_address` under the session and lets it through
   on the key (staging, 2026-12-01). With no such key yet and the session live, the key is made
   then, with no card.
+- A new deposit address is taken from Ondo's answer as it is: its `chain` label
+  (`avax-c-chain`, whatever network was asked for) is ignored, since it is one EVM address
+  Ondo credits on Ethereum. The account's list is read only to reuse an address it has.
 - One API key per Ondo account: a key is made only when the vault holds none with the transfer
   scope, and once it is saved every other key named `Butler` on the account is deleted (one a
   lost vault or 0.1.0 left). A key the vault could not keep is deleted at once, and a duty's
