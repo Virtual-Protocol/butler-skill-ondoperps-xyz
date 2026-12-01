@@ -2,6 +2,24 @@
 
 ## Unreleased
 
+- New duty template `templates/ondo-trade`: opens one position from the duty's wallet and
+  closes all of it at `TAKE_PROFIT_PCT` (or `STOP_LOSS_PCT`), measured on the margin or on the
+  price (`PCT_OF`). Setup (sign-in, one deposit when the account is short, the credit) starts
+  when the program does. Every open and close is keyed and looked up by `order --key` after an
+  unclear answer. It does not withdraw: deleting the duty closes the account out. `SKILL.md`
+  Duty usage files it when `recipe_search` finds it. It goes live only once listed in the
+  hub's `templates.json`. Tests: `tests/test_template_ondo_trade.py`.
+- A duty with its own wallet sets up the moment the owner approves its funding card, not
+  at its first tick: its program signs in, deposits once and waits for the credit above its
+  trigger loop, and each tick trades nothing until that is done (`references/duty.md`
+  § Setting up, before any trading, with the program's shape). An hourly duty's first tick
+  can be an hour after the approval. In the agent benchmark (6 duties each), sign-in and
+  deposit ran above the loop in 1/6 programs before and 5/6 after; the template does it always.
+- The helper is called at `${BEVO_SKILLS_DIR:-$HOME/skills}/ondoperps-xyz/scripts/`, not
+  `~/skills/...`: a duty runs with `HOME` set to its own folder, so `~/skills` there is empty
+  and every tick failed with `can't open file .../automation/<id>/skills/ondoperps-xyz/scripts/ondo.py`.
+  A duty writes in the folder that path prints in the chat that files it
+  (`references/duty.md` § Calling the helper from a duty).
 - The API key made at sign-in has Ondo's `transfer` scope as well as `trade`, so a deposit
   address and a withdrawal need no new sign-in once the day-long session runs out. A
   withdrawal still goes only to the wallet: Ondo pays out only to its address book, refuses

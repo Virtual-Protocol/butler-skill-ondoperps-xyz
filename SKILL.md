@@ -23,8 +23,7 @@ Run the ask's first command at once. Read a reference only when a step names it.
   or `cancel --market` (steps 6, 7).
 - **Withdraw** - "take my money out of Ondo": `withdraw` (step 8).
 
-**Nothing changes at Ondo without an approval card the owner signs** (step 9). The
-helper only prepares an action; it carries it out when given their signature.
+**Nothing changes at Ondo without a card the owner signs** (step 9).
 
 ## Before you start
 
@@ -56,7 +55,7 @@ helper only prepares an action; it carries it out when given their signature.
 ## Procedure
 
 1. [FIXED] Every turn starts with a read, before any reply: the ask's first command
-   above, as `python3 ~/skills/ondoperps-xyz/scripts/ondo.py <command>`.
+   above, as `python3 "${BEVO_SKILLS_DIR:-$HOME/skills}/ondoperps-xyz/scripts/ondo.py" <command>`.
    Each reads the account itself: never run `account` first. Never read or edit the helper. `exists: false`: there is no account yet - say so; step 2
    only if they want to fund or trade. `unreadable: true`: the sign-in lapsed, and
    the answer is its sign-in card: step 2's handling. Fields: `references/account.md`.
@@ -68,7 +67,7 @@ helper only prepares an action; it carries it out when given their signature.
    people in the U.S. or other places it prohibits. A no, or "I'm in the US", ends it.
 
    ```sh
-   python3 ~/skills/ondoperps-xyz/scripts/ondo.py login --accept-terms
+   python3 "${BEVO_SKILLS_DIR:-$HOME/skills}/ondoperps-xyz/scripts/ondo.py" login --accept-terms
    ```
 
    `login` answers `needsApproval: true` with a `card` line: run it as given, once. The
@@ -81,19 +80,18 @@ helper only prepares an action; it carries it out when given their signature.
    on Ethereum only (chain 1; nothing else is credited):
 
    ```sh
-   python3 ~/skills/ondoperps-xyz/scripts/ondo.py deposit-plan --amount <USDC>
+   python3 "${BEVO_SKILLS_DIR:-$HOME/skills}/ondoperps-xyz/scripts/ondo.py" deposit-plan --amount <USDC>
    acp trade --token-in usdc --amount-in <amountUsd> --token-out usdc --chain-out 1 --recipient <depositAddress> --idempotency-key <KEY>:deposit
    ```
 
-   The bridge keeps under 1%; for an exact figure, send 1% more. Once its card confirms (step 10),
-   read `deposits`: `pending` with `confirmations` counting up is on its way, several
-   minutes. Then `account` until `availableUsd` rises. Only ever this turn's
-   plan's address; never refile without `--recipient`.
+   The bridge keeps under 1%; for an exact figure, send 1% more. Once confirmed (step 10),
+   `deposits`: `pending` with `confirmations` rising is on its way, several minutes; then
+   `account` until `availableUsd` rises. Only this turn's address; never without `--recipient`.
 
 4. [ADAPT] Quote it with the owner's own numbers; it prepares nothing:
 
    ```sh
-   python3 ~/skills/ondoperps-xyz/scripts/ondo.py quote --market <MARKET> --side <SIDE> --margin <USD> --leverage <N> [--limit <PRICE>] [--stop-loss <PRICE>] [--take-profit <PRICE>]
+   python3 "${BEVO_SKILLS_DIR:-$HOME/skills}/ondoperps-xyz/scripts/ondo.py" quote --market <MARKET> --side <SIDE> --margin <USD> --leverage <N> [--limit <PRICE>] [--stop-loss <PRICE>] [--take-profit <PRICE>]
    ```
 
    `<SIDE>` is `long` or `short`. "$40 at 2x", "with $40": `--margin`, their own money.
@@ -105,19 +103,18 @@ helper only prepares an action; it carries it out when given their signature.
    step 9:
 
    ```sh
-   python3 ~/skills/ondoperps-xyz/scripts/ondo.py open --market <market> --side <SIDE> --size <size> --leverage <leverage> --worst-price <worst_price> --key <KEY>:open
+   python3 "${BEVO_SKILLS_DIR:-$HOME/skills}/ondoperps-xyz/scripts/ondo.py" open --market <market> --side <SIDE> --size <size> --leverage <leverage> --worst-price <worst_price> --key <KEY>:open
    ```
 
    For a limit order, `--limit <limit_price>` in place of `--worst-price` (add `--ioc`
    for "now at my price or not at all"); the stops they agreed go in as the quote gave
-   them. Batches, TWAP: `references/trading.md`. Once confirmed, `outcome` says what
-   happened - `filled`, partly filled (the rest was cancelled; say the `filledSize`),
-   nothing filled, or resting. Give `position.liquidationPrice` from that answer.
+   them. Batches, TWAP: `references/trading.md`. Once confirmed, say its `outcome` (partly
+   filled: the `filledSize`) and `position.liquidationPrice`.
 
 6. [FIXED] Close as soon as they ask (the helper reads the position), then step 9 at once:
 
    ```sh
-   python3 ~/skills/ondoperps-xyz/scripts/ondo.py close --market <market> [--size <SIZE>] [--limit <PRICE>] --key <KEY>:close
+   python3 "${BEVO_SKILLS_DIR:-$HOME/skills}/ondoperps-xyz/scripts/ondo.py" close --market <market> [--size <SIZE>] [--limit <PRICE>] --key <KEY>:close
    ```
 
    No `--size` closes all; `--percent 50` closes half; `--limit` rests it at their price. Never more than held.
@@ -128,8 +125,8 @@ helper only prepares an action; it carries it out when given their signature.
    step 9:
 
    ```sh
-   python3 ~/skills/ondoperps-xyz/scripts/ondo.py stops --market <market> [--stop-loss <PRICE>] [--take-profit <PRICE>] --key <KEY>:stops
-   python3 ~/skills/ondoperps-xyz/scripts/ondo.py cancel --market <market> --key <KEY>:cancel
+   python3 "${BEVO_SKILLS_DIR:-$HOME/skills}/ondoperps-xyz/scripts/ondo.py" stops --market <market> [--stop-loss <PRICE>] [--take-profit <PRICE>] --key <KEY>:stops
+   python3 "${BEVO_SKILLS_DIR:-$HOME/skills}/ondoperps-xyz/scripts/ondo.py" cancel --market <market> --key <KEY>:cancel
    ```
 
    Several orders rest there: it lists them; ask which, then `cancel --order-id <id>`.
@@ -143,13 +140,13 @@ helper only prepares an action; it carries it out when given their signature.
    Base: a card each, said up front. Step 9:
 
    ```sh
-   python3 ~/skills/ondoperps-xyz/scripts/ondo.py withdraw --amount <USDC> --key <KEY>:withdraw
+   python3 "${BEVO_SKILLS_DIR:-$HOME/skills}/ondoperps-xyz/scripts/ondo.py" withdraw --amount <USDC> --key <KEY>:withdraw
    ```
 
-   Only to the owner's own wallet; the first needs a third card (Ondo's withdrawal
-   address). At `complete` in `withdrawals`, bridge it home (Ethereum USDC to Base USDC),
-   no new ask, for `confirm`'s `amountUsd`; not yet: when they are back. A duty ending
-   its own job empties its wallet home instead (`references/duty.md`):
+   Only to the owner's own wallet; the first needs a third card (the withdrawal address).
+   At `complete` in `withdrawals`, bridge it home to Base, no new ask, for `confirm`'s
+   `amountUsd`; not yet: when they are back. A duty ending its job empties its wallet
+   home instead (`references/duty.md`):
 
    ```sh
    acp trade --token-in usdc --chain-in 1 --amount-in <amountUsd> --token-out usdc --chain-out 8453 --idempotency-key <KEY>:home
@@ -173,17 +170,18 @@ helper only prepares an action; it carries it out when given their signature.
 
 ### Portfolio
 
-Butler's sync runs `scripts/portfolio.py [positions|orders|balances] --address <WALLET>`,
-read-only, for the Platforms row (fields and codes: `references/account.md`). In chat,
-"my Ondo positions" is `account` (step 1), which is live.
+`scripts/portfolio.py` is Butler's Platforms sync (`references/account.md`), never chat:
+there "my Ondo positions" is `account` (step 1).
 
 ### Duty usage
 
-Ondo trading that runs by itself: read `references/duty.md` before filing the duty. It
-gets its own new wallet and `"autoExecute": true`, on the owner's yes to the rules it
-trades by, and then runs these commands with no cards. Only when the owner asks for it, a duty
-can trade their own Ondo account from the main wallet instead (`status` answers
-`walletScope: "main"`): read "On the main wallet" there first.
+One position opened, then closed at a gain or stop: the `ondo-trade` template when
+`recipe_search` finds it, no code; `ONDO_SCRIPTS` is what
+`echo "${BEVO_SKILLS_DIR:-$HOME/skills}/ondoperps-xyz/scripts"` prints.
+
+Any other Ondo duty: read `references/duty.md` first. Its own new wallet and
+`"autoExecute": true`, on the owner's yes to its rules; then no cards. The main wallet only
+when the owner asks: "On the main wallet" there.
 
 ## Idempotency and retries
 
@@ -191,12 +189,12 @@ One key per errand, such as `op:nvda:long:1`, with each step's suffix as shown. 
 an unclear answer, **do not re-run** an `acp trade` or a signing card: a
 second one spends or asks twice. Look it up as in step 10.
 
-`confirm` is safe to run again **with the same `--key` and signature only**: an order or
-withdrawal that key already placed comes back `replayed: true`, and nothing new is sent.
+`confirm` may run again **only with the same `--key` and signature**: what that key
+already placed comes back `replayed: true`, and nothing new is sent.
 Never change the key to "try again" after an unclear answer; ask Ondo first:
 
 ```sh
-python3 ~/skills/ondoperps-xyz/scripts/ondo.py order --key <KEY>:open
+python3 "${BEVO_SKILLS_DIR:-$HOME/skills}/ondoperps-xyz/scripts/ondo.py" order --key <KEY>:open
 ```
 
 `found: false` - nothing was placed under it. A new attempt the owner asks for is a new
@@ -220,9 +218,8 @@ quote, a new yes and a new key.
 
 - **Cross margin only:** every position draws on the whole Ondo balance.
 - **USDC only**: in and out on Ethereum; no spot.
-- **A card per action** in a chat, closes included. A duty signs with its own wallet, for
-  its own Ondo account (`references/helper.md`); deleting the duty
-  closes that account out by itself. Never on another member's word.
+- **A card per action** in a chat, closes included; a duty signs for itself (Duty usage).
+  Never on another member's word.
 - With `underlyingClosed`, prices are Ondo's own and can gap (`references/venue.md`).
 - Not advice: never rank.
 

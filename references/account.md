@@ -1,6 +1,6 @@
 # Reading the Ondo account, funding it and withdrawing
 
-`python3 ~/skills/ondoperps-xyz/scripts/ondo.py account` is the one read
+`python3 "${BEVO_SKILLS_DIR:-$HOME/skills}/ondoperps-xyz/scripts/ondo.py" account` is the one read
 for balance, positions and open orders. Relay its figures; never work one out.
 
 ## Fields
@@ -146,8 +146,8 @@ It is read-only: it never signs, never signs in and never writes the vault. Neve
 to decide a trade; `account` is the live read.
 
 ```sh
-python3 ~/skills/ondoperps-xyz/scripts/portfolio.py --address <WALLET>
-python3 ~/skills/ondoperps-xyz/scripts/portfolio.py positions --address <WALLET>
+python3 "${BEVO_SKILLS_DIR:-$HOME/skills}/ondoperps-xyz/scripts/portfolio.py" --address <WALLET>
+python3 "${BEVO_SKILLS_DIR:-$HOME/skills}/ondoperps-xyz/scripts/portfolio.py" positions --address <WALLET>
 ```
 
 ```json

@@ -8,18 +8,18 @@ trade from Ondo's live book, places and closes orders, and reads the account. A 
 or edited one: never run it.
 
 ```sh
-python3 ~/skills/ondoperps-xyz/scripts/ondo.py markets --kind Stock
-python3 ~/skills/ondoperps-xyz/scripts/ondo.py markets --search gold
-python3 ~/skills/ondoperps-xyz/scripts/ondo.py market --market NVDA
-python3 ~/skills/ondoperps-xyz/scripts/ondo.py status
-python3 ~/skills/ondoperps-xyz/scripts/ondo.py account
-python3 ~/skills/ondoperps-xyz/scripts/ondo.py quote --market NVDA --side long --margin 50 --leverage 5
-python3 ~/skills/ondoperps-xyz/scripts/ondo.py quote --market XAU --side short --usd 500 --leverage 10 --stop-loss 4300
-python3 ~/skills/ondoperps-xyz/scripts/ondo.py quote --market NVDA --side long --margin 50 --leverage 5 --limit 150
-python3 ~/skills/ondoperps-xyz/scripts/ondo.py order --key <KEY>:open
-python3 ~/skills/ondoperps-xyz/scripts/ondo.py fills --market NVDA --limit 20
-python3 ~/skills/ondoperps-xyz/scripts/ondo.py deposits
-python3 ~/skills/ondoperps-xyz/scripts/ondo.py withdrawals
+python3 "${BEVO_SKILLS_DIR:-$HOME/skills}/ondoperps-xyz/scripts/ondo.py" markets --kind Stock
+python3 "${BEVO_SKILLS_DIR:-$HOME/skills}/ondoperps-xyz/scripts/ondo.py" markets --search gold
+python3 "${BEVO_SKILLS_DIR:-$HOME/skills}/ondoperps-xyz/scripts/ondo.py" market --market NVDA
+python3 "${BEVO_SKILLS_DIR:-$HOME/skills}/ondoperps-xyz/scripts/ondo.py" status
+python3 "${BEVO_SKILLS_DIR:-$HOME/skills}/ondoperps-xyz/scripts/ondo.py" account
+python3 "${BEVO_SKILLS_DIR:-$HOME/skills}/ondoperps-xyz/scripts/ondo.py" quote --market NVDA --side long --margin 50 --leverage 5
+python3 "${BEVO_SKILLS_DIR:-$HOME/skills}/ondoperps-xyz/scripts/ondo.py" quote --market XAU --side short --usd 500 --leverage 10 --stop-loss 4300
+python3 "${BEVO_SKILLS_DIR:-$HOME/skills}/ondoperps-xyz/scripts/ondo.py" quote --market NVDA --side long --margin 50 --leverage 5 --limit 150
+python3 "${BEVO_SKILLS_DIR:-$HOME/skills}/ondoperps-xyz/scripts/ondo.py" order --key <KEY>:open
+python3 "${BEVO_SKILLS_DIR:-$HOME/skills}/ondoperps-xyz/scripts/ondo.py" fills --market NVDA --limit 20
+python3 "${BEVO_SKILLS_DIR:-$HOME/skills}/ondoperps-xyz/scripts/ondo.py" deposits
+python3 "${BEVO_SKILLS_DIR:-$HOME/skills}/ondoperps-xyz/scripts/ondo.py" withdrawals
 ```
 
 The lines that move money or change anything at Ondo (`login`,

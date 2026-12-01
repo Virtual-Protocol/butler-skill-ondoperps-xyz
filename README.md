@@ -300,6 +300,10 @@ new detail goes into a reference file.
 2. Merge to `main` and tag `vX.Y.Z`. A published `name@version` is immutable.
 3. In `butler-skills`, add or move the `ondoperps-xyz` row in `skills.json` to the tag
    (listing is maintainer-only).
+4. The `ondo-trade` duty template is listed apart, in `butler-skills`' `templates.json`
+   (`"path": "templates/ondo-trade"`, the same tag). Until it is, `recipe_search` does not
+   find it and a duty is written as code (`references/duty.md`). Bump `version` in its
+   `recipe.json` whenever its files change: a published version is immutable.
 
 ## Layout
 
@@ -318,7 +322,10 @@ scripts/
   session.mjs                         Ondo's session in the vault; run by ondo.py only
   portfolio.py                        the read-only account read behind the Platforms row
   venue.py                            precheck and withdraw for a duty wallet's teardown
+templates/
+  ondo-trade/                         duty template: open one position, close it at a target or stop
 tests/
+  test_template_ondo_trade.py         the template's duty.py against a stand-in bevo and helper
   test_ondo.py                        the helper against a fake exchange
   test_portfolio.py                   portfolio.py's mapping and error codes, with no network
   test_venue.py                       venue.py against the fake exchange, vault and Butler
