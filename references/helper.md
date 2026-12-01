@@ -133,7 +133,7 @@ hurry the first.
 | `limit_price` | a limit order only; passed to `--limit` |
 | `position_usd` | `size` times `price`: what the position is worth |
 | `margin_usd` | the owner's own money held behind it: `position_usd` over `leverage` |
-| `fee_usd` | Ondo's fee to open it. Closing pays about the same again |
+| `fee_usd` | the fee to open it: Ondo's rate plus the 10 bps builder fee. Closing pays about the same again |
 | `funding` | the payment between longs and shorts each interval: `who` pays now, and `ratePct` of the position |
 | `available_usd` | what the account can put behind a new position now |
 | `liquidation_price_est`, `move_to_liquidation_pct` | where this position alone would be liquidated, given the whole balance. `null` when other positions are open (it cannot be worked out here) or when the balance covers it entirely. An estimate: once open, `account` gives Ondo's own figure |

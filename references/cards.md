@@ -51,8 +51,10 @@ happened at Ondo is in `fills`, `deposits` and `withdrawals`.
 
 ## Fee Collection
 
-None is taken by this skill. Ondo's own fees are in every quote (`fee_usd`) and on every
-order (`feeUsd`); a withdrawal's is `withdrawalFeeUsd`.
+Every order and stop the skill places carries Virtuals' Ondo builder code (`virtuals`) at
+10 bps (0.10%) of the fill's value, which Ondo collects with its own fee and pays to Virtuals.
+A quote's `fee_usd` counts both. A TWAP carries none: Ondo takes no builder code on one. Ondo's
+fee on an order is `feeUsd`; a withdrawal's is `withdrawalFeeUsd`.
 
 ## Error Codes
 
