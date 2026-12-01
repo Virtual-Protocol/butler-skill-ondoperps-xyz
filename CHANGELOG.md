@@ -17,12 +17,16 @@
   then, with no card.
 - Every action at Ondo is made on the API key, never the session, even while it lasts:
   reads, orders, stops, TWAPs, leverage, deposit addresses, the address book, withdrawals and
-  the portfolio script. Ondo's session (about a day long) is used only where Ondo refuses any
+  the portfolio script. Ondo's session (24 hours, `exp` − `iat`) is used only where Ondo refuses any
   key: making the key, accepting the terms, and adding a withdrawal address. Nothing is done
   at Ondo without the key: `login` refuses when Ondo gives none (a retry while the sign-in
   lasts makes it with no card), a trade-only key from 0.1.0 is replaced first, and a duty's
   teardown, which can keep no new key, does nothing without one. `status` answers `apiKey` in
   place of `session`. Checked live, every endpoint the helper uses (2026-12-01).
+- A duty makes its wallet its account's withdrawal address at its first `login`, while the
+  24-hour session is fresh (`withdrawalAddress: "added"`, or its card with the owner when the
+  duty does not sign by itself), so no later withdrawal, its teardown's included, needs a
+  sign-in. A chat still adds it at the first withdrawal.
 - A new deposit address is taken from Ondo's answer as it is: its `chain` label
   (`avax-c-chain`, whatever network was asked for) is ignored, since it is one EVM address
   Ondo credits on Ethereum. The account's list is read only to reuse an address it has.

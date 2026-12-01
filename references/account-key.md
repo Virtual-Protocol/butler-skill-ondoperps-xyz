@@ -34,7 +34,7 @@ without asking each time.
 | --- | --- | --- | --- |
 | Ondo's sign-in | the first `login --accept-terms`: opens the account, accepts Ondo's terms, moves no money | a card | signed at once |
 | Ondo's sign-in | `login`, only when there is no API key (or an old trade-only one) and Ondo's session has run out, or before the first withdrawal once it has (Ondo adds a withdrawal address only under its session) | a card | signed at once, unasked |
-| The withdrawal address | the first withdrawal: makes the wallet its own account's withdrawal address | a card | signed at once |
+| The withdrawal address | makes the wallet its own account's withdrawal address: in a chat at the first withdrawal; in a duty at its first sign-in, while the session is fresh | a card | signed at once |
 
 A sign-in naming any other site or address, or an address-book message naming any
 address but the wallet's own, is never put up for signing; the helper answers *"not the
@@ -55,7 +55,7 @@ In Butler's vault, as the item `ondo.<wallet>`, one per wallet and never in a fi
   gives none, and a run of the same command a few minutes later makes it with no new card
   while the sign-in lasts. With it, the owner is not asked to sign in again, and is asked
   for every action on its card as before.
-- **Ondo's session**, about a day long, used only where Ondo takes nothing else: making
+- **Ondo's session**, 24 hours long, used only where Ondo takes nothing else: making
   the key, accepting the terms, and adding a withdrawal address. A withdrawal goes only to
   an address in Ondo's address book, and adding one needs the session and the wallet's own
   signature, so the key pays out to the wallet and nowhere else.

@@ -142,7 +142,7 @@ def session_fetch(address, vault=None, http=None):
     session = got.get("session") if isinstance(got.get("session"), dict) else {}
     if not session.get("termsAccepted"):
         return None
-    # Read on the API key only, as every action is: the session runs out in about a day.
+    # Read on the API key only, as every action is: the session runs out in 24 hours.
     key = session.get("apiKey")
     if not key:
         raise Failure("NO_CREDENTIAL", "this wallet's Ondo account has no API key; `ondo.py login` makes one")

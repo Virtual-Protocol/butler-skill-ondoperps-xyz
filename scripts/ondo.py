@@ -5,7 +5,7 @@ owner's own wallet in a chat or a duty's own wallet in that duty. Ondo signs a w
 with a personal_sign (ERC-4361) challenge, which that wallet signs through
 `acp wallet sign-message`: a card for the owner, or at once for a duty whose wallet signs
 by itself. It signs two messages, each checked first: Ondo's sign-in, and making that same
-wallet the account's withdrawal address. Ondo's session (about a day) and, when Ondo grants
+wallet the account's withdrawal address. Ondo's session (24 hours) and, when Ondo grants
 one, an API key that can trade but not withdraw are kept in Butler's vault (the venue
 credential `ondo.<wallet>`), which `session.mjs` beside this file reads and writes.
 
@@ -445,7 +445,7 @@ def _session_token(owner):
 
 def _api_key(owner):
     """The account's API key, with Ondo's trade and transfer scopes. Every action at Ondo, reads
-    included, is made on it and never on the session, which runs out in about a day (and which
+    included, is made on it and never on the session, which runs out in 24 hours (and which
     Ondo's edge challenges from Butler's servers). Made now under a live session when the vault
     holds none; a duty's teardown cannot keep a new one, so it does nothing without one."""
     key = _account_signed_in(owner).get("apiKey")
@@ -670,7 +670,20 @@ def login(owner, accept_terms):
         # Nothing is done at Ondo without the key. The sign-in is kept, so a retry needs no card.
         raise Refused("signed in, but " + NO_KEY[0].lower() + NO_KEY[1:] +
                       (f" ({out['note']})" if out.get("note") else ""))
+    if IN_DUTY:
+        out["withdrawalAddress"] = _withdrawal_address_at_sign_in(owner)
     return out
+
+
+def _withdrawal_address_at_sign_in(owner):
+    """A duty makes its wallet its account's withdrawal address while this sign-in is fresh:
+    adding it is the one thing Ondo takes only on its session, which lasts 24 hours, so no
+    later withdrawal (its teardown's included) needs a sign-in. The sign-in stands either way."""
+    try:
+        got = _ensure_withdrawal_address(owner)
+    except (Refused, ApiError) as e:
+        return f"not added ({str(e)[:120]}); the first withdrawal adds it"
+    return "added" if got is True else "its card is with the owner; the first withdrawal picks it up"
 
 
 def _delete_key(key_id, token):
@@ -702,7 +715,7 @@ def _ensure_api_key(owner, token):
         if old:
             return {"apiKeyScopes": old.get("scopes") or ["trade"]}
         return {"apiKeyScopes": [], "note": f"Ondo gave no API key ({getattr(e, 'code', '') or 'no answer'}): when "
-                                          "this session runs out in about a day, `login` is needed again"}
+                                          "this session runs out in 24 hours, `login` is needed again"}
     try:
         _save_session(owner, apiKey=key)
     except Refused:

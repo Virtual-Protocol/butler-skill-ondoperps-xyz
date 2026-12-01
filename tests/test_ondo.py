@@ -553,7 +553,8 @@ class DutyTest(OndoTest):
         self.butler.auto = True
 
     def test_a_duty_opens_its_wallets_account_trades_and_withdraws_with_no_card(self):
-        self.assertTrue(self.ondo.main(["login", "--accept-terms"])["done"])
+        login = self.ondo.main(["login", "--accept-terms"])
+        self.assertEqual((login["done"], login["withdrawalAddress"]), (True, "added"))
         self.assertEqual(self.fake.signer, OWNER)
         opened = self.ondo.main(self.OPEN)
         self.assertEqual((opened["done"], opened["action"]), (True, "open"))
@@ -563,8 +564,39 @@ class DutyTest(OndoTest):
         self.assertEqual(self.fake.address_book[0]["withdrawalAddress"], self.ondo.checksum(OWNER))
         self.assertEqual(self.butler.cards, {})
         signed = [c[:3] for c in self.butler.calls if "--auto-execute" in c]
-        self.assertEqual(signed, [["acp", "wallet", "sign-message"], ["bevo-wallet", "sign-typed-data", "--data"],
-                                  ["bevo-wallet", "sign-typed-data", "--data"], ["acp", "wallet", "sign-message"]])
+        # The sign-in and the withdrawal address, both at sign-in; then the order and the withdrawal.
+        self.assertEqual(signed, [["acp", "wallet", "sign-message"], ["acp", "wallet", "sign-message"],
+                                  ["bevo-wallet", "sign-typed-data", "--data"],
+                                  ["bevo-wallet", "sign-typed-data", "--data"]])
+
+    def test_a_duty_adds_its_withdrawal_address_at_sign_in_so_no_withdrawal_needs_the_session(self):
+        self.ondo.main(["login", "--accept-terms"])
+        self.assertEqual([e["withdrawalAddress"] for e in self.fake.address_book], [self.ondo.checksum(OWNER)])
+        self.lapse()
+        self.fake.calls.clear()
+        self.fake.auth.clear()
+        out = self.ondo.main(["withdraw", "--amount", "50", "--key", "k:withdraw"])
+        self.assertEqual(out["done"], True)
+        self.assertEqual(set(self.fake.auth) - {None}, {"api-key"})
+        self.assertEqual(self.fake.posts("/v1/auth/erc-4361/login/complete_challenge"), [])
+
+    def test_a_duty_that_does_not_sign_by_itself_files_the_address_card_at_sign_in(self):
+        self.butler.auto = False
+        self.butler.approve(self.ondo.main(["login", "--accept-terms"]))
+        login = self.ondo.main(["login", "--accept-terms"])
+        self.assertEqual(login["done"], True)
+        self.assertIn("card is with the owner", login["withdrawalAddress"])
+        self.assertEqual(self.fake.address_book, [])
+        pending = json.loads(pathlib.Path(self.ondo.ADDRESS_PENDING_FILE).read_text())
+        self.butler.approve({"messageFile": pending["file"], "key": pending["key"]})
+        self.assertIs(self.ondo._ensure_withdrawal_address(OWNER), True)
+        self.assertEqual([e["withdrawalAddress"] for e in self.fake.address_book], [self.ondo.checksum(OWNER)])
+
+    def test_a_chat_sign_in_adds_no_withdrawal_address(self):
+        self.ondo.IN_DUTY = False
+        self.butler.approve(self.ondo.login(OWNER, True))
+        self.assertNotIn("withdrawalAddress", self.ondo.login(OWNER, True))
+        self.assertEqual(self.fake.address_book, [])
 
     def test_a_duty_with_no_key_signs_in_again_by_itself_to_make_one(self):
         self.ondo.main(["login", "--accept-terms"])
