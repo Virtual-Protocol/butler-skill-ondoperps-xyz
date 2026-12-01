@@ -54,6 +54,8 @@ RENEW_BEFORE = 300
 # The one script that reads the vault. It answers on a descriptor of ours, never on stdout.
 SESSION_SCRIPT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "session.mjs")
 API_KEY_NAME = "Butler"
+# A duty's teardown signs in on a vault that keeps nothing, so a key made there would be lost.
+KEYS_PERSIST = True
 TRANSFER_SCOPES = ["trade", "transfer"]
 # Ondo's sign-in challenge is good for five minutes; a card approved later needs a new one.
 CHALLENGE_TTL = 270
@@ -639,29 +641,76 @@ def login(owner, accept_terms):
     return out
 
 
+def _delete_key(key_id, token):
+    try:
+        _http("DELETE", f"/v1/api_keys/{urllib.parse.quote(key_id, safe='')}", token=token)
+    except (ApiError, Refused):
+        pass
+
+
 def _ensure_api_key(owner, token):
-    """A key that reads, trades, and moves USDC in and out of the account, so later actions
-    need no new sign-in. Ondo sends a withdrawal only to an address in the account's address
-    book, and adding one takes the wallet's own signature, so the key can pay out to nowhere
-    but the wallet. A key from before this, trade only, is replaced and deleted at Ondo."""
+    """One key per account, kept in the vault: it reads, trades, and moves USDC in and out of
+    the account, so later actions need no new sign-in. Ondo sends a withdrawal only to an
+    address in the account's address book, and adding one takes the wallet's own signature, so
+    the key can pay out to nowhere but the wallet.
+
+    A key is made only when the vault holds none with the transfer scope, and only where the
+    vault keeps it (not a duty's teardown). Once it is saved, every other key this helper made
+    for the account is deleted at Ondo: a trade-only key from 0.1.0, or one a lost vault left."""
     old = _session(owner).get("apiKey")
     if _can_transfer(old):
         return {"apiKeyScopes": old["scopes"]}
+    if not KEYS_PERSIST:
+        return {"apiKeyScopes": (old or {}).get("scopes") or ([] if not old else ["trade"])}
     try:
         made = _http("POST", "/v1/api_keys", {"name": API_KEY_NAME, "scopes": TRANSFER_SCOPES}, token)
-        scopes = [x for x in made.get("scopes") or TRANSFER_SCOPES if x in TRANSFER_SCOPES]
-        _save_session(owner, apiKey={"keyId": made["keyId"], "secret": made["secretKey"], "scopes": scopes})
+        key = {"keyId": made["keyId"], "secret": made["secretKey"],
+               "scopes": [x for x in made.get("scopes") or TRANSFER_SCOPES if x in TRANSFER_SCOPES]}
     except (ApiError, KeyError, TypeError, AttributeError) as e:
         if old:
             return {"apiKeyScopes": old.get("scopes") or ["trade"]}
         return {"apiKeyScopes": [], "note": f"Ondo gave no API key ({getattr(e, 'code', '') or 'no answer'}): when "
                                           "this session runs out in about a day, `login` is needed again"}
-    if old and old.get("keyId") and old["keyId"] != made["keyId"]:
+    try:
+        _save_session(owner, apiKey=key)
+    except Refused:
+        _delete_key(key["keyId"], token)
+        raise
+    try:
+        others = [k.get("keyId") for k in _http("GET", "/v1/api_keys", token=token) or []
+                  if k.get("name") == API_KEY_NAME and k.get("keyId") != key["keyId"]]
+    except (ApiError, Refused):
+        others = [old["keyId"]] if old and old.get("keyId") else []
+    for key_id in others:
+        _delete_key(key_id, token)
+    return {"apiKeyScopes": key["scopes"]}
+
+
+def _transfer_key(owner):
+    """The vault's key with the transfer scope, made now under the session when it holds none.
+    From Butler's servers Ondo's edge challenges some session calls that it lets through on a key."""
+    key = _session(owner).get("apiKey")
+    if _can_transfer(key):
+        return key
+    _ensure_api_key(owner, _credentials(owner, session_only=True)["token"])
+    key = _session(owner).get("apiKey")
+    if not _can_transfer(key):
+        raise Refused("Ondo gave this account no API key that can fund it (it may be busy making keys); nothing "
+                      "was done. Try the same command again in a few minutes")
+    return key
+
+
+def key_call(owner, method, path, body=None):
+    """A request made on the transfer key only, never the session. A key Ondo no longer knows
+    or no longer lets do this is dropped, and one new key is made in its place."""
+    for attempt in range(2):
+        key = _transfer_key(owner)
         try:
-            _http("DELETE", f"/v1/api_keys/{urllib.parse.quote(old['keyId'], safe='')}", token=token)
-        except ApiError:
-            pass
-    return {"apiKeyScopes": scopes}
+            return _http(method, path, body, api_key=key)
+        except ApiError as e:
+            if attempt or not (e.code == "api_key_not_found" or e.code == "key_doesnt_have_scope"):
+                raise
+            _save_session(owner, apiKey={**key, "scopes": ["trade"]} if e.code == "key_doesnt_have_scope" else None)
 
 
 # ---- numbers --------------------------------------------------------------------
@@ -2206,12 +2255,12 @@ def deposit_plan(owner, amount):
     # (deposit_address_limit_reached), so the account's address on this network is reused.
     # Ondo's list is the authority on which network an address is credited on: production's
     # provision answer has named "avax-c-chain" for an address the list files under ethereum,
-    # arbitrum and avalanche alike. Needs the key's transfer scope, or the session.
+    # arbitrum and avalanche alike. Made on the key only: from Butler's servers Ondo's edge
+    # challenges it under the session (2026-12-01).
     address = _listed_deposit_address(owner, net, account_id)
     if not address:
-        call(owner, "POST", "/v1/provision_address",
-             {"network": net, "symbol": "USDC", "deposit_destination": {"id": account_id, "wallet": "margin"}},
-             transfer=True)
+        key_call(owner, "POST", "/v1/provision_address",
+                 {"network": net, "symbol": "USDC", "deposit_destination": {"id": account_id, "wallet": "margin"}})
         address = _listed_deposit_address(owner, net, account_id)
     if not address:
         raise Refused(f"Ondo lists no deposit address on {net} for this account; nothing can be sent. Do not send "

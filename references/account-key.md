@@ -59,6 +59,8 @@ In Butler's vault, as the item `ondo.<wallet>`, one per wallet and never in a fi
   key pays out to the wallet and nowhere else.
   With it, the owner is not asked to sign in again, and is asked for every action on its
   card as before.
+- There is one key per Ondo account. Signing in again from a new or reset Butler makes a new
+  key and deletes the one before it.
 - A key made by an earlier version is **trade-only**: it cannot fund or withdraw. The next
   `login` replaces it with the new key and deletes the old one at Ondo.
 

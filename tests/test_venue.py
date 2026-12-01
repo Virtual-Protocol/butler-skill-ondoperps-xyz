@@ -19,7 +19,7 @@ import test_ondo as rig  # noqa: E402
 
 DUTY_KEY = 0xD07
 DUTY = rig.dev.address_of(DUTY_KEY)
-PATCHED = ("_http", "_vault", "_butler", "IN_DUTY", "SCRATCH_DIR", "HOME", "LOGIN_PENDING_FILE",
+PATCHED = ("_http", "_vault", "_butler", "IN_DUTY", "KEYS_PERSIST", "SCRATCH_DIR", "HOME", "LOGIN_PENDING_FILE",
            "ADDRESS_PENDING_FILE", "MARKETS_FILE", "LOCK_FILE", "RATE_FILE")
 
 
@@ -71,6 +71,7 @@ class VenueTest(unittest.TestCase):
                                                   "expirationSecs": int(time.time()) + 3600,
                                                   "apiKey": {"keyId": "k", "secret": "s"}, **session}))
         self.fake.terms = 1
+        self.fake.key_scopes["k"] = ["trade"]
 
     def cash(self, usd):
         self.fake.balance = {**self.fake.balance, "marginBalance": usd, "walletBalance": usd, "withdrawableMargin": usd}
@@ -205,6 +206,8 @@ class WithdrawTest(VenueTest):
         _, got = self.cli("withdraw", "--all")
         self.assertEqual([r["key"] for r in got["pending"]], ["cash"])
         self.assertEqual(json.dumps(self.vault.items, sort_keys=True), frozen)
+        # A key made here could not be kept, so none is made, and the vault's own key stays at Ondo.
+        self.assertEqual((self.fake.posts("/v1/api_keys"), self.fake.deleted_keys), ([], []))
 
     def test_cash_keeps_positions_open(self):
         self.account()

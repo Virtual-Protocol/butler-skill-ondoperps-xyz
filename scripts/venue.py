@@ -109,6 +109,7 @@ def withdraw(address, everything, now=time.time):
     stamp = int(started)
     # Teardown runs outside the duty's own session: the wallet still signs as the duty, by itself.
     ondo.IN_DUTY = True
+    ondo.KEYS_PERSIST = False
     ondo._vault = _memory_vault(ondo._vault)
     if not ondo._session(address).get("termsAccepted"):
         return out

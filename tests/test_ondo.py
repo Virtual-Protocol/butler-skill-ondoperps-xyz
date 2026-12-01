@@ -51,6 +51,8 @@ class FakeOndo:
         self.auth = []
         self.grants_api_keys = True
         self.key_scopes = {}
+        self.key_names = {}
+        self.session_challenged_on_provision = True
         self.deleted_keys = []
         self.made_keys = 0
         self.terms = 0
@@ -101,8 +103,18 @@ class FakeOndo:
         if api_key and path.startswith(self.TRANSFER_PATHS) and "transfer" not in self.key_scopes.get(api_key["keyId"], []):
             raise mod.ApiError("key_doesnt_have_scope", "no transfer scope", 403)
         if method == "DELETE" and path.startswith("/v1/api_keys/"):
-            self.deleted_keys.append(path.rsplit("/", 1)[1])
+            key_id = path.rsplit("/", 1)[1]
+            self.deleted_keys.append(key_id)
+            self.key_scopes.pop(key_id, None)
             return None
+        if method == "GET" and path == "/v1/api_keys":
+            return [{"keyId": k, "name": self.key_names.get(k, "Butler"), "scopes": v} for k, v in self.key_scopes.items()]
+        if api_key and api_key["keyId"] not in self.key_scopes:
+            raise mod.ApiError("api_key_not_found", "no such key", 401)
+        if api_key and path == "/v1/provision_address" and self.session_challenged_on_provision is None:
+            pass
+        if token and path == "/v1/provision_address" and self.session_challenged_on_provision:
+            raise mod.Refused("Ondo Perps answered 403 with something that is not JSON; nothing is known from it")
         if path == "/v1/markets":
             return {"perps": {"tradingPairs": [PAIR]},
                     "tokenConfig": [{"id": "USDC", "networks": {"arbitrum": {}, "ethereum": {}}}]}
@@ -414,10 +426,75 @@ class LoginTest(OndoTest):
         self.butler.approve(self.ondo.login(OWNER, False))
         out = self.ondo.login(OWNER, False)
         self.assertEqual(out["apiKeyScopes"], ["trade", "transfer"])
-        self.assertEqual(self.fake.deleted_keys, ["ondoKeyId_old"])
+        # The key the vault forgot (ondoKeyId_1) goes too: one key per account.
+        self.assertEqual(sorted(self.fake.deleted_keys), ["ondoKeyId_1", "ondoKeyId_old"])
         key = self.vault.items[OWNER]["session"]["apiKey"]
         self.assertEqual((key["keyId"], key["scopes"]), ("ondoKeyId_2", ["trade", "transfer"]))
         self.assertEqual(self.ondo.login(OWNER, False).get("apiKeyScopes"), None)
+
+    def test_a_deposit_address_is_made_on_the_key_never_the_session(self):
+        # From Butler's servers Ondo's edge challenges provision_address under the session.
+        self.signed_in()
+        self.assertTrue(self.ondo.deposit_plan(OWNER, "10")["depositAddress"].startswith("0x"))
+        made = [a for c, a in zip(self.fake.calls, self.fake.auth) if c[1] == "/v1/provision_address"]
+        self.assertEqual(made, ["api-key"])
+
+    def test_a_deposit_on_a_trade_only_key_makes_the_new_key_under_the_live_session_with_no_card(self):
+        self.signed_in()
+        self.fake.key_scopes = {"ondoKeyId_old": ["trade"]}
+        self.ondo._save_session(OWNER, apiKey={"keyId": "ondoKeyId_old", "secret": "s"})
+        self.ondo.deposit_plan(OWNER, "10")
+        self.assertEqual(self.butler.calls, [])
+        self.assertEqual(list(self.fake.key_scopes), ["ondoKeyId_2"])
+        self.assertEqual(self.fake.deleted_keys, ["ondoKeyId_old"])
+
+    def test_a_deposit_with_no_usable_key_and_no_session_asks_for_login_and_makes_nothing(self):
+        self.signed_in()
+        self.fake.key_scopes = {"ondoKeyId_old": ["trade"]}
+        self.ondo._save_session(OWNER, apiKey={"keyId": "ondoKeyId_old", "secret": "s"})
+        self.lapse()
+        self.assertIn("run `login`", self.refused(self.ondo.deposit_plan, OWNER, "10"))
+        self.assertEqual((self.fake.posts("/v1/provision_address"), self.fake.posts("/v1/api_keys")), ([], []))
+
+    def test_a_key_deleted_at_ondo_is_replaced_once(self):
+        self.signed_in()
+        self.fake.key_scopes.clear()
+        self.ondo.deposit_plan(OWNER, "10")
+        self.assertEqual(list(self.fake.key_scopes), ["ondoKeyId_2"])
+        self.assertEqual(self.vault.items[OWNER]["session"]["apiKey"]["keyId"], "ondoKeyId_2")
+
+    def test_the_account_keeps_one_key_after_a_lost_vault_and_another_sign_in(self):
+        self.signed_in()
+        self.fake.key_names["ondoKeyId_mine"] = "my bot"
+        self.fake.key_scopes["ondoKeyId_mine"] = ["trade"]
+        self.vault.items[OWNER]["session"].pop("apiKey")
+        self.ondo._SESSIONS.clear()
+        self.butler.approve(self.ondo.login(OWNER, False))
+        self.ondo.login(OWNER, False)
+        self.ondo.login(OWNER, False)
+        self.assertEqual(sorted(self.fake.key_scopes), ["ondoKeyId_2", "ondoKeyId_mine"])
+        self.assertEqual(self.fake.deleted_keys, ["ondoKeyId_1"])
+        self.assertEqual(len(self.fake.posts("/v1/api_keys")), 1)
+
+    def test_a_key_that_cannot_be_kept_is_deleted_and_none_is_made_in_a_teardown(self):
+        self.signed_in()
+        self.vault.items[OWNER]["session"].pop("apiKey")
+        self.ondo._SESSIONS.clear()
+        real = self.ondo._vault
+        def failing(cmd, owner, *args, send=None):
+            if cmd == "set" and "apiKey" in (send or ""):
+                raise self.ondo.Refused("vault refused")
+            return real(cmd, owner, *args, send=send)
+        self.ondo._vault = failing
+        self.assertRaises(self.ondo.Refused, self.ondo._ensure_api_key, OWNER, "jwt")
+        self.assertEqual(self.fake.deleted_keys, ["ondoKeyId_2"])
+        self.ondo._vault = real
+        self.ondo.KEYS_PERSIST = False
+        try:
+            self.assertEqual(self.ondo._ensure_api_key(OWNER, "jwt"), {"apiKeyScopes": []})
+        finally:
+            self.ondo.KEYS_PERSIST = True
+        self.assertEqual(len(self.fake.posts("/v1/api_keys")), 1)
 
     def test_a_key_ondo_refuses_to_withdraw_with_is_not_offered_again(self):
         self.signed_in()
@@ -1347,9 +1424,11 @@ class MoneyTest(OndoTest):
         self.fake.calls.clear()
         self.fake.auth.clear()
         self.ondo.deposit_plan(OWNER, "25")
-        wallet_calls = [a for c, a in zip(self.fake.calls, self.fake.auth) if c[1] in
+        wallet_calls = [(c[1], a) for c, a in zip(self.fake.calls, self.fake.auth) if c[1] in
                         ("/v1/provision_address", "/v1/wallet/deposit_address/list")]
-        self.assertEqual(wallet_calls, ["session"] * 3)
+        self.assertEqual(wallet_calls, [("/v1/wallet/deposit_address/list", "session"),
+                                        ("/v1/provision_address", "api-key"),
+                                        ("/v1/wallet/deposit_address/list", "session")])
         self.fake.key_scopes["ondoKeyId_1"] = ["trade"]
         self.ondo._save_session(OWNER, apiKey={"keyId": "ondoKeyId_1", "secret": "s", "scopes": ["trade"]})
         self.lapse()

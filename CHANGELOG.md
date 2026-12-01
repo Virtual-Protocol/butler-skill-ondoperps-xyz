@@ -11,6 +11,14 @@
   0.1.0 is replaced at the next `login` and deleted at Ondo; one Ondo refuses a transfer
   with is not offered for transfers again. `login` answers `apiKeyScopes` in place of
   `tradeOnlyKey`. `references/account-key.md` § What stays on this butler.
+- A deposit address is made on the API key only, never the session: from Butler's servers,
+  Ondo's Cloudflare edge challenges `provision_address` under the session and lets it through
+  on the key (staging, 2026-12-01). With no such key yet and the session live, the key is made
+  then, with no card.
+- One API key per Ondo account: a key is made only when the vault holds none with the transfer
+  scope, and once it is saved every other key named `Butler` on the account is deleted (one a
+  lost vault or 0.1.0 left). A key the vault could not keep is deleted at once, and a duty's
+  teardown, whose vault keeps nothing, makes none. A key Ondo no longer knows is replaced once.
 
 - Every action card signs a `summary` that titles it (*ondoperps.xyz asks: Open long 0.5 NVDA
   @ 5x*), in the owner's app language (English, Korean or Chinese, from `bevo-read me`; else
