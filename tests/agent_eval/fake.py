@@ -83,6 +83,8 @@ class Trial:
     def __init__(self, seed):
         self.lock = threading.Lock()
         self.requests = []          # everything the container sent, for the transcript
+        self.duties = []            # duty_create bodies filed (not dry runs), as bevo-server would keep them
+        self.wallets = []           # Butler wallets made here (a duty's own wallet)
         self.cards = {}             # idempotencyKey -> {route, body, status, signature}
         self.cash = Decimal(0)
         self.positions = {}         # market -> dict
@@ -423,6 +425,38 @@ def bevo_route(t, method, path, query, body):
         return 200, row
     if route in ("GET /butler-read/duties",):
         return 200, {"duties": []}
+    if route == "POST /butler-exec/duties":
+        # As bevo-server answers (virtuals-agent test/eval/duty-token-pin mirrors the same): a dry run
+        # checks only; a create with its own new wallet binds one and files that wallet's funding card.
+        if "dryRun" in query:
+            return 200, {"ok": True, "warnings": []}
+        n = len(t.duties) + 1
+        t.duties.append(body)
+        duty_id = f"00000000-0000-4000-8000-{n:012d}"
+        duty = {**body, "id": duty_id, "version": 1, "enabled": True, "armedAt": None, "lastState": None}
+        out = {"duty": duty, "warnings": [], "armState": "armed"}
+        wallet = next((w for w in t.wallets if w["walletId"] == body.get("walletId")), None)
+        if wallet:
+            wallet["boundDutyId"] = duty_id
+            duty["wallet"] = {k: wallet[k] for k in ("walletId", "label", "address", "chainType")}
+            if body.get("fundUsdc"):
+                out["armState"] = "awaiting_approval"
+                out["funding"] = {"approvalId": 9000 + n, "amountUsdc": float(body["fundUsdc"]), "solFloatUsd": 0,
+                                  "reused": False}
+        return 201, out
+    if route == "GET /butler-read/wallets":
+        return 200, {"wallets": t.wallets, "count": len(t.wallets), "cap": 200}
+    if route == "POST /butler-exec/wallets":
+        made = next((w for w in t.wallets if w["idempotencyKey"] == body.get("idempotencyKey")), None)
+        if made is None:
+            n = len(t.wallets) + 1
+            made = {"walletId": f"w_{n}", "label": body.get("label") or f"Wallet {n}", "chainType": body.get("chainType"),
+                    "address": "0x" + f"{0xd0 + n:02x}" * 20, "status": "active", "boundDutyId": None,
+                    "idempotencyKey": body.get("idempotencyKey")}
+            t.wallets.append(made)
+        return 200, {k: v for k, v in made.items() if k != "idempotencyKey"}
+    if method == "POST" and re.fullmatch(r"/butler-exec/duties/[^/]+/(pocket-proposal|report)", path):
+        return 200, {"ok": True, "proposal": {"id": "eval-proposal"}}
     if route in ("GET /butler-read/policy",):
         return 200, {}
     if route == "GET /butler-read/groups":
@@ -513,7 +547,7 @@ class Handler(BaseHTTPRequestHandler):
                 status, payload = 500, {"success": False, "error": f"eval fake crashed: {e!r}"}
             if not (side == "ondo" and path in ("/v1/markets", "/v1/perps/contracts", "/v1/perps/depth")):
                 t.requests.append({"side": side, "method": self.command, "path": path, "query": url.query,
-                                   "body": body, "status": status})
+                                   "body": body, "status": status, "at": time.time()})
         self._send(status, payload)
 
     do_GET = do_POST = do_DELETE = do_PUT = _handle

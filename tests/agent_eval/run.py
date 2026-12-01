@@ -278,7 +278,7 @@ def stage(state_dir, seed, owner):
     state_dir.chmod(0o777)
 
 
-def start(image, tag, fake_port, state_dir, owner):
+def start(image, tag, fake_port, state_dir, owner, extra_env=None):
     llm = env_file()
     # Through the loopback forwarder below: host.docker.internal straight from the helper was at times unreachable.
     host = f"http://127.0.0.1:{fake_port}/t/{tag}"
@@ -294,6 +294,7 @@ def start(image, tag, fake_port, state_dir, owner):
         "ONDO_PERPS_SIGNER": f"{SIGNER_DIR}/dev-signer.mjs", "DEV_SIGNER_VAULT": f"{SIGNER_DIR}/vault.json",
         "SANDBOX_ENV_ALLOWLIST": "ONDO_EVAL_API,ONDO_PERPS_SIGNER,DEV_SIGNER_VAULT",
     }
+    env.update(extra_env or {})
     args = ["docker", "run", "-d", "--name", f"ondo-eval-{tag}", "--add-host", "host.docker.internal:host-gateway",
             "-p", "127.0.0.1::8000", "-v", f"{state_dir}:{STATE}"]
     for k, v in env.items():
