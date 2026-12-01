@@ -175,8 +175,8 @@ there "my Ondo positions" is `account` (step 1).
 
 ### Duty usage
 
-One position opened, then closed at a gain or stop: the `ondo-trade` template when
-`recipe_search` finds it, no code; `ONDO_SCRIPTS` is what
+Open now or at a price, close at a gain, stop or time, N times: the `ondo-trade`
+template when `recipe_search` finds it, no code; `ONDO_SCRIPTS` is what
 `echo "${BEVO_SKILLS_DIR:-$HOME/skills}/ondoperps-xyz/scripts"` prints.
 
 Any other Ondo duty: read `references/duty.md` first. Its own new wallet and

@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- Duty commands in the helper, so a duty's own code is a few calls: `ready --need <USD> --key <k>`
+  signs in, sends one deposit per key when short and waits for the credit, answering which step
+  it is on; `open --margin` quotes and opens in one step, with `--take-profit-pct` /
+  `--stop-loss-pct` placed at Ondo (`--pct-of margin|price`), and replays a key's order before
+  quoting; `position --market` answers `pnlPctOfMargin`, `movePct` and, with `--since`, the
+  realised result. `references/duty.md` § Setting up and § Each tick use them.
+- `ondo-trade` template version 2: `ENTRY` now, `below` or `above` an `ENTRY_PRICE`; the target
+  and stop placed at Ondo with the open (they close it even while the duty is paused);
+  `CLOSE_AFTER_HOURS`; `MAX_TRADES` to repeat. It runs on `ready`, `open --margin` and
+  `position`, and supersedes version 1.
 - New duty template `templates/ondo-trade`: opens one position from the duty's wallet and
   closes all of it at `TAKE_PROFIT_PCT` (or `STOP_LOSS_PCT`), measured on the margin or on the
   price (`PCT_OF`). Setup (sign-in, one deposit when the account is short, the credit) starts

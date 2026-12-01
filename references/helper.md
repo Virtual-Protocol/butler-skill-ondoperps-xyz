@@ -105,6 +105,9 @@ hurry the first.
 | `account` | balance, positions and open orders (`references/account.md`) |
 | `quote` | every check an open makes, placing nothing (below) |
 | `open` | prepares an order: filled now inside `--worst-price`, resting at `--limit`, or `--limit --ioc` (now at that price or better, the rest cancelled). Confirmed, it sets the market's leverage and places it |
+| `open --margin` | for a duty: quotes and opens in one step (`--usd` for a dollar size), with `--take-profit-pct` / `--stop-loss-pct` placed at Ondo (`--pct-of margin` or `price`). A key that already placed its order answers it, replayed, before anything is quoted |
+| `ready` | for a duty: signs in, sends one deposit per `--key` when the account is short of `--need`, and waits for the credit; `status` says which step it is on (`references/duty.md`) |
+| `position` | one market's position with `pnlPctOfMargin` and `movePct`; with `--since`, the fills since then as `realizedSince` |
 | `close` | prepares a reduce-only order against the open position, all of it or `--size`: filled now within `--slippage` (0.5% unless given) of the price when it is confirmed, or resting at `--limit` |
 | `confirm` | carries out what a key prepared, given the owner's signature from its card |
 | `order` | one order by `--order-id` or by the `--key` it was placed with: `status`, `filledSize`, `avgFillPrice`, `feeUsd`, `realizedPnlUsd`; `found: false` when Ondo has none |

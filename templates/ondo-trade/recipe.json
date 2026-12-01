@@ -1,23 +1,32 @@
 {
   "id": "ondo-trade",
-  "version": 1,
-  "description": "Open one Ondo Perps position, then close all of it at a target gain or a stop.",
+  "version": 2,
+  "description": "Trade one Ondo Perps market: open now or once the price passes a level, let Ondo close it at a target or stop (or after a set time), and repeat up to a set number of trades.",
   "keywords": [
+    "buy below",
+    "buy the dip",
+    "close after",
+    "close at",
+    "entry price",
+    "long",
     "ondo",
     "ondo perps",
+    "ondo trade",
     "ondoperps",
     "perp",
-    "long",
+    "perps",
+    "repeat",
+    "sell above",
     "short",
-    "take profit",
     "stop loss",
-    "close at"
+    "take profit",
+    "trades"
   ],
   "triggers": [
     "timer"
   ],
   "keys": [
-    "ot:<duty>:deposit:<n>",
+    "ot:<duty>:setup:0:deposit:<n>",
     "ot:<duty>:open:<n>",
     "ot:<duty>:close:<n>"
   ],
@@ -29,9 +38,7 @@
       "MARKET",
       "SIDE",
       "MARGIN_USD",
-      "LEVERAGE",
-      "TAKE_PROFIT_PCT",
-      "PCT_OF"
+      "LEVERAGE"
     ],
     "properties": {
       "ONDO_SCRIPTS": {
@@ -61,43 +68,70 @@
         "minimum": 1,
         "description": "Whole-number leverage; Ondo caps it per market."
       },
+      "ENTRY": {
+        "enum": [
+          "now",
+          "below",
+          "above"
+        ],
+        "default": "now",
+        "description": "now: open at once. below: wait until the price is at or under ENTRY_PRICE (buy the dip). above: wait until it is at or over ENTRY_PRICE (a breakout). Checked on every tick."
+      },
+      "ENTRY_PRICE": {
+        "type": "number",
+        "description": "With ENTRY below or above: the price to wait for, in the market's own units.",
+        "minimum": 0.0001
+      },
       "TAKE_PROFIT_PCT": {
         "type": "number",
         "minimum": 0.01,
-        "description": "Close all of it once the result reaches this percent (5 for +5%), measured as PCT_OF says."
+        "description": "Optional: Ondo closes all of it once the result reaches this percent (5 for +5%), measured as PCT_OF says. Set at Ondo with the open."
       },
       "STOP_LOSS_PCT": {
         "type": "number",
         "minimum": 0.01,
-        "description": "Optional: close all of it once the result falls to minus this percent, measured as PCT_OF says."
+        "description": "Optional: Ondo closes all of it once the result falls to minus this percent. Set at Ondo with the open."
       },
       "PCT_OF": {
         "enum": [
           "margin",
           "price"
         ],
-        "description": "margin: the result on the owner's own money (unrealised PnL over the margin). price: the price move from the entry in the position's favour. The same at 1x; at 5x a 1% price move is 5% on margin."
+        "description": "margin: the result on the owner's own money (unrealised PnL over the margin). price: the price move from the entry in the position's favour. The same at 1x; at 5x a 1% price move is 5% on margin.",
+        "default": "margin"
+      },
+      "CLOSE_AFTER_HOURS": {
+        "type": "number",
+        "description": "Optional: close a trade still open after this many hours, at the market.",
+        "minimum": 0.0001
+      },
+      "MAX_TRADES": {
+        "type": "integer",
+        "minimum": 1,
+        "default": 1,
+        "description": "How many trades in all: after each close it waits for ENTRY again, up to this many."
       },
       "DEPOSIT_USD": {
         "type": "number",
         "minimum": 1,
-        "description": "Optional: USDC sent into Ondo when its account is short of the margin. Defaults to MARGIN_USD plus 3%, for the bridge and the open's fee. The duty wallet's funding must cover it."
+        "description": "Optional: what to send into Ondo, once, when the account cannot cover a trade; the shortfall plus 3% by default. The funding card is at least this."
       }
     }
   },
   "status": {
-    "starting": "Setting up Ondo · first check {next}",
-    "sign_in_card": "Ondo sign-in awaits your approval",
+    "starting": "Setting up Ondo · next check {next}",
     "waiting_funds": "Waiting for funds · next check {next}",
     "depositing": "Deposit to Ondo sent · next check {next}",
     "deposit_card": "Deposit to Ondo awaits your approval",
     "crediting": "Deposit landing at Ondo · next check {next}",
     "not_open": "{MARKET} not tradeable now · next try {next}",
     "opening": "Opening {MARKET} · next check {next}",
-    "retrying": "Open did not fill · next try {next}",
-    "holding": "At {pct}% · target {TAKE_PROFIT_PCT}% · check {next}",
+    "holding": "At {pct}% · Ondo holds the target and stop · check {next}",
     "closing": "Closing {MARKET} · next check {next}",
-    "unclear": "Checking with Ondo · next check {next}"
+    "unclear": "Checking with Ondo · next check {next}",
+    "signing_in": "Ondo sign-in awaits your approval",
+    "waiting_entry": "{MARKET} at {price} · waiting for {ENTRY} {ENTRY_PRICE} · check {next}",
+    "retrying": "Open did not fill · next try {next}"
   },
   "notes": {
     "main_wallet": "This duty trades your own Ondo account from your main wallet",
@@ -106,27 +140,30 @@
       "kind": "progress"
     },
     "opened": {
-      "text": "Opened {SIDE} {size} {MARKET} at ${price} · a ${position} position with ${margin} of your money · Ondo liquidates it near ${liq}",
+      "text": "Trade {trade}: opened {SIDE} {size} {MARKET} at ${price} · a ${position} position with ${margin} of your money · Ondo liquidates it near ${liq}",
       "push": "Ondo position opened",
       "kind": "progress"
     },
     "closed": {
-      "text": "Closed {size} {MARKET} at ${price} · result ${pnl} after ${fee} in fees · delete this duty to bring the money home",
-      "push": "Ondo position closed"
+      "text": "Done after {trades} trade(s) · the last closed at ${pnl}, ${total} in all · delete this duty to bring the money home",
+      "push": "Ondo trades done"
     },
     "closed_main": {
-      "text": "Closed {size} {MARKET} at ${price} · result ${pnl} after ${fee} in fees · the cash stays in your Ondo account",
-      "push": "Ondo position closed"
-    },
-    "gone": {
-      "text": "The {market} position is no longer open at Ondo: it was closed outside this duty or liquidated · nothing more to do",
-      "push": "Ondo position gone"
+      "text": "Done after {trades} trade(s) · the last closed at ${pnl}, ${total} in all · the cash stays in your Ondo account",
+      "push": "Ondo trades done"
     },
     "already_holding": "Your Ondo account already holds {market} · this duty opens nothing beside a position it did not open",
-    "short": "Ondo has ${available} available; the open needs ${need} · nothing was opened · delete this duty to bring the money home",
+    "short": "Ondo has ${available} available; a trade needs ${need} · nothing more was opened · delete this duty to bring the money home",
     "deposit_failed": "The deposit to Ondo did not go through · {why} · nothing was opened",
     "open_failed": "Ondo would not take the open · {why} · nothing was opened",
     "needs_auto": "This duty's wallet does not sign by itself, so it cannot trade Ondo · file it again with auto-execute",
-    "bad_settings": "This duty cannot run: {why}"
-  }
+    "bad_settings": "This duty cannot run: {why}",
+    "closed_one": {
+      "text": "Trade {trade} closed · result ${pnl} after ${fee} in fees · {left} more to go",
+      "kind": "progress"
+    }
+  },
+  "supersedes": [
+    "ondo-trade@1"
+  ]
 }

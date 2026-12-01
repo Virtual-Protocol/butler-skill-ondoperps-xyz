@@ -1,147 +1,151 @@
 """`templates/ondo-trade/duty.py` against a stand-in `bevo` and a scripted Ondo helper.
 
-Each test runs the program to the end of its ticks, or to `bevo.done()`, and reads what it
-sent: helper commands, the acp deposit, notes and status lines.
+Each test runs the program to the end of its ticks, or to `bevo.done()`, and reads what it sent:
+helper commands, notes and status lines. The stand-in helper closes a position at its target or stop
+the way Ondo does, when the price crosses it.
 """
 import json
+import os
 import pathlib
 import sys
 import tempfile
+import time
 import types
 import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 DUTY = ROOT / "templates" / "ondo-trade" / "duty.py"
+RECIPE = json.loads((ROOT / "templates" / "ondo-trade" / "recipe.json").read_text())
 SERVICE = "0b6f6a51-8a7e-4c39-9a2c-9d1c1f6f0c11"
-ADDRESS = "0x" + "ab" * 20
 
 
 class Result:
     def __init__(self, exit_code, raw=None, stderr=""):
         self.exit_code, self.raw, self.stderr = exit_code, raw, stderr
-        raw = raw if isinstance(raw, dict) else {}
-        # As bevo.run reads it: the answer's own `ok` first, else the exit code.
-        self.ok = None if exit_code is None else raw["ok"] if "ok" in raw else (exit_code == 0)
-        self.status, self.code = raw.get("status"), raw.get("code")
-        self.message = stderr or None
 
 
 class Done(SystemExit):
     pass
 
 
-class Ondo:
-    """A small Ondo account the helper commands read and change."""
+def args_of(words):
+    out, i = {}, 1
+    while i < len(words):
+        if i + 1 < len(words) and not words[i + 1].startswith("--"):
+            out[words[i]] = words[i + 1]
+            i += 2
+        else:
+            out[words[i]] = True
+            i += 1
+    return out
 
-    def __init__(self, action="open-account", scope="duty", available=0.0, mark=100.0, positions=None):
-        self.action, self.scope, self.available, self.mark = action, scope, available, mark
+
+class Ondo:
+    """A small Ondo account behind the helper's duty commands."""
+
+    def __init__(self, available=50.0, mark=100.0, scope="duty", signed_in=False, positions=None):
+        self.available, self.mark, self.scope, self.signed_in = available, mark, scope, signed_in
         self.positions = positions or []
-        self.orders = {}
-        self.calls = []
-        self.credit = 0.0
-        self.script = {}
+        self.orders, self.calls, self.script = {}, [], {}
+        self.deposit_steps = []      # what `ready` answers while short, in turn, before the credit lands
+        self.realized = []           # (time, pnl, fee) of closing fills
 
     def answer(self, words):
-        cmd = words[0]
         self.calls.append(words)
-        planned = self.script.get(cmd)
+        planned = self.script.get(words[0])
         if planned:
             got = planned.pop(0)
+            got = got(words) if callable(got) else got
             if got is not None:
-                return got(words) if callable(got) else got
-        return getattr(self, "do_" + cmd.replace("-", "_"))(self.args(words))
+                return got
+        return getattr(self, "do_" + words[0])(args_of(words))
 
-    @staticmethod
-    def args(words):
-        out, i = {}, 1
-        while i < len(words):
-            if i + 1 < len(words) and not words[i + 1].startswith("--"):
-                out[words[i]] = words[i + 1]
-                i += 2
-            else:
-                out[words[i]] = True
-                i += 1
-        return out
+    def stops_hit(self):
+        """Ondo's own target and stop: they close the position once the price crosses them."""
+        for p in list(self.positions):
+            long = p["side"] == "long"
+            tp, sl = p.get("tp"), p.get("sl")
+            if (tp and (self.mark >= tp if long else self.mark <= tp)) or (sl and (self.mark <= sl if long else self.mark >= sl)):
+                self.close(p, p["size"])
 
-    def do_status(self, a):
-        return Result(0, {"action": self.action, "walletScope": self.scope})
+    def close(self, p, size):
+        pnl = (self.mark - p["entry"]) * size * (1 if p["side"] == "long" else -1)
+        self.realized.append((time.time(), round(pnl, 4), 0.01))
+        p["size"] = round(p["size"] - size, 8)
+        if p["size"] <= 1e-9:
+            self.positions.remove(p)
+        self.available += p["margin"] + pnl
+        return pnl
 
-    def do_login(self, a):
-        self.action = "ready"
-        return Result(0, {"done": True, "action": "ready", "withdrawalAddress": "added"})
+    def do_ready(self, a):
+        out = {"walletScope": self.scope, "needUsd": float(a["--need"]), "availableUsd": self.available}
+        if not self.signed_in:
+            self.signed_in = True
+        if self.available >= float(a["--need"]):
+            return Result(0, {"status": "ready", **out})
+        if self.deposit_steps:
+            return Result(0, {"status": self.deposit_steps.pop(0), "depositUsd": 25.0, **out})
+        return Result(0, {"status": "short", **out})
 
-    def do_quote(self, a):
-        margin, lev = float(a["--margin"]), int(a["--leverage"])
-        size = margin * lev / self.mark
-        fee = round(margin * lev * 0.0005, 4)
-        out = {"market": "NVDA-USD.P", "side": a["--side"], "size": round(size, 4), "price": self.mark,
-               "worst_price": round(self.mark * 1.005, 2), "margin_usd": margin, "fee_usd": fee, "leverage": lev,
-               "available_usd": self.available,
-               "account": {"positions": [{"market": p["market"]} for p in self.positions]}}
-        reasons = []
-        if margin + fee > self.available:
-            reasons.append(f"it needs ${margin + fee} of margin and fee; only ${self.available} is available")
-        out.update(tradeable=not reasons, reasons=reasons)
+    def do_market(self, a):
+        return Result(0, {"market": "NVDA-USD.P", "price": self.mark})
+
+    def do_position(self, a):
+        self.stops_hit()
+        p = next((p for p in self.positions if p["market"] == "NVDA-USD.P"), None)
+        out = {"market": "NVDA-USD.P", "held": p is not None}
+        if p:
+            move = (self.mark - p["entry"]) / p["entry"] * 100 * (1 if p["side"] == "long" else -1)
+            out.update(size=p["size"], entryPrice=p["entry"], markPrice=self.mark, leverage=p["lev"],
+                       movePct=round(move, 4), pnlPctOfMargin=round(move * p["lev"], 4))
+        if "--since" in a:
+            since = float(a["--since"])
+            rows = [r for r in self.realized if r[0] >= since]
+            out["realizedSince"] = {"fills": len(rows), "realizedPnlUsd": sum(r[1] for r in rows),
+                                    "feesUsd": sum(r[2] for r in rows), "closedSize": 0}
         return Result(0, out)
 
-    def do_deposit_plan(self, a):
-        return Result(0, {"depositAddress": ADDRESS, "chainId": 1, "amountUsd": float(a["--amount"])})
-
     def do_open(self, a):
-        size = float(a["--size"])
-        row = {"orderId": "o1", "key": a["--key"], "market": "NVDA-USD.P", "status": "filled",
-               "filledSize": size, "avgFillPrice": self.mark, "feeUsd": 0.01}
+        assert "--margin" in a and "--size" not in a, a
+        margin, lev = float(a["--margin"]), int(a["--leverage"])
+        if margin > self.available:
+            return Result(1, None, f"error: not opened: it needs ${margin}; only ${self.available} is available. Nothing was sent")
+        size = round(margin * lev / self.mark, 4)
+        scale = lev if a.get("--pct-of", "margin") == "margin" else 1
+        sign = 1 if a["--side"] == "long" else -1
+        tp = self.mark * (1 + sign * float(a["--take-profit-pct"]) / 100 / scale) if "--take-profit-pct" in a else None
+        sl = self.mark * (1 - sign * float(a["--stop-loss-pct"]) / 100 / scale) if "--stop-loss-pct" in a else None
+        self.available -= margin
+        self.positions.append({"market": "NVDA-USD.P", "side": a["--side"], "size": size, "entry": self.mark, "lev": lev,
+                               "margin": margin, "tp": tp, "sl": sl})
+        row = {"orderId": "o%d" % len(self.orders), "key": a["--key"], "status": "filled", "filledSize": size,
+               "avgFillPrice": self.mark, "leverage": lev}
         self.orders[a["--key"]] = row
-        lev = int(a["--leverage"])
-        self.positions.append({"market": "NVDA-USD.P", "side": "long", "size": size, "entryPrice": self.mark,
-                               "leverage": lev})
-        return Result(0, {"done": True, "action": "open", **row,
-                          "position": {"liquidationPrice": 80.5 if lev > 1 else None}})
+        return Result(0, {"done": True, "action": "open", **row, "position": {"liquidationPrice": 80.5}})
 
     def do_close(self, a):
-        pos = self.positions[0]
-        size = float(a.get("--size") or pos["size"])
-        pnl = (self.mark - pos["entryPrice"]) * size
-        row = {"orderId": "c1", "key": a["--key"], "market": "NVDA-USD.P", "status": "filled", "filledSize": size,
-               "avgFillPrice": self.mark, "feeUsd": 0.01, "realizedPnlUsd": round(pnl, 4)}
+        p = self.positions[0]
+        size = float(a.get("--size") or p["size"])
+        self.close(p, size)
+        row = {"orderId": "c%d" % len(self.orders), "key": a["--key"], "status": "filled", "filledSize": size}
         self.orders[a["--key"]] = row
-        pos["size"] -= size
-        if pos["size"] <= 1e-12:
-            self.positions.remove(pos)
-        return Result(0, {"done": True, "action": "close", **row, "stillOpen": max(pos["size"], 0)})
+        return Result(0, {"done": True, "action": "close", **row})
 
     def do_order(self, a):
         row = self.orders.get(a["--key"])
         return Result(0, {"found": True, **row} if row else {"found": False})
 
-    def do_account(self, a):
-        rows = []
-        for p in self.positions:
-            pnl = (self.mark - p["entryPrice"]) * p["size"]
-            rows.append({"market": p["market"], "side": p["side"], "size": p["size"], "entryPrice": p["entryPrice"],
-                         "markPrice": self.mark, "leverage": p["leverage"], "unrealizedPnlUsd": round(pnl, 4),
-                         "liquidationPrice": None})
-        return Result(0, {"exists": True, "availableUsd": self.available, "positions": rows})
-
 
 class FakeBevo(types.ModuleType):
-    def __init__(self, ondo, ticks, state, acp=None, settled="executed", marks=None):
+    def __init__(self, ondo, ticks, state, marks=None):
         super().__init__("bevo")
         self.SERVICE_ID = SERVICE
         self.ondo, self.n_ticks, self.state = ondo, ticks, state
-        self.acp_answers = list(acp or [])
-        self.settled_fate = settled
         self.marks = list(marks or [])
-        self.acp_calls, self.notes, self.statuses, self.fails, self.logs = [], [], [], [], []
-        self.dones = []
+        self.notes, self.statuses, self.fails, self.logs, self.dones, self.runs = [], [], [], [], [], []
 
     def run(self, argv, timeout=300):
-        if argv[0] == "acp":
-            self.acp_calls.append(argv)
-            got = self.acp_answers.pop(0) if self.acp_answers else {"executed": True}
-            if got.get("executed"):
-                self.ondo.available += self.ondo.credit
-            return Result(0, got)
+        self.runs.append(argv)
         assert argv[0] == "python3" and argv[1].endswith("/ondo.py"), argv
         return self.ondo.answer(list(argv[2:]))
 
@@ -150,12 +154,6 @@ class FakeBevo(types.ModuleType):
             if self.marks:
                 self.ondo.mark = self.marks.pop(0)
             yield object()
-
-    def settled(self, key, route=None, wait=0, again=False):
-        return self.settled_fate
-
-    def failure(self, key, route=None):
-        return "declined"
 
     def status(self, name, **values):
         self.statuses.append((name, values))
@@ -174,21 +172,20 @@ class FakeBevo(types.ModuleType):
         raise Done(0)
 
 
-PARAMS = {"MARKET": "NVDA", "SIDE": "long", "MARGIN_USD": 5, "LEVERAGE": 1, "TAKE_PROFIT_PCT": 5, "PCT_OF": "margin"}
+PARAMS = {"MARKET": "NVDA", "SIDE": "long", "MARGIN_USD": 20, "LEVERAGE": 2, "TAKE_PROFIT_PCT": 5, "STOP_LOSS_PCT": 3}
 
 
-def run(ondo, ticks=3, params=None, helper=True, state=None, **kw):
+def run(ondo, ticks=3, params=None, helper=True, state=None, marks=None, drop=()):
     with tempfile.TemporaryDirectory() as scripts:
         if helper:
             (pathlib.Path(scripts) / "ondo.py").write_text("")
         settings = {"ONDO_SCRIPTS": scripts, **PARAMS, **(params or {})}
-        fake = FakeBevo(ondo, ticks, state if state is not None else {}, **kw)
-        old_bevo = sys.modules.get("bevo")
+        for name in drop:
+            settings.pop(name, None)
+        fake = FakeBevo(ondo, ticks, state if state is not None else {}, marks)
+        old_bevo, saved = sys.modules.get("bevo"), os.environ.get("PARAMS")
         sys.modules["bevo"] = fake
-        env = {"PARAMS": json.dumps(settings)}
-        import os
-        saved = os.environ.get("PARAMS")
-        os.environ.update(env)
+        os.environ["PARAMS"] = json.dumps(settings)
         try:
             exec(compile(DUTY.read_text(), str(DUTY), "exec"), {"__name__": "__main__"})
         except Done:
@@ -209,154 +206,152 @@ def commands(ondo, name):
     return [c for c in ondo.calls if c[0] == name]
 
 
+def opt(words, name):
+    return words[words.index(name) + 1] if name in words else None
+
+
 class OndoTradeTest(unittest.TestCase):
-    def test_fresh_wallet_signs_in_deposits_once_opens_and_closes_at_target(self):
+    def test_sets_up_before_the_first_tick_and_ondo_closes_it_at_the_target(self):
+        ondo = Ondo(available=0)
+        ondo.deposit_steps = ["depositing", "crediting"]
+
+        def credit(words):
+            if not ondo.deposit_steps:
+                ondo.available = 25.0
+            return None
+        ondo.script["ready"] = [None, None, credit, None]
+        fake = run(ondo, ticks=4, marks=[100.0, 100.0, 103.0, 102.6])
+        first = commands(ondo, "ready")[0]
+        self.assertEqual(ondo.calls[0][0], "ready")  # at program start, before any tick
+        self.assertEqual((opt(first, "--key"), "--accept-terms" in first), (f"ot:{SERVICE}:setup:0", True))
+        self.assertIn(("deposited", {"amount": 25.0}), fake.notes)
+        opened = commands(ondo, "open")
+        self.assertEqual(len(opened), 1)
+        self.assertEqual([opt(opened[0], k) for k in ("--margin", "--leverage", "--take-profit-pct", "--stop-loss-pct",
+                                                      "--pct-of")], ["20", "2", "5", "3", "margin"])
+        self.assertEqual(commands(ondo, "close"), [])  # Ondo's own target closed it
+        name, values = fake.dones[-1]
+        self.assertEqual((name, values["trades"]), ("closed", 1))
+        self.assertAlmostEqual(values["pnl"], 1.2, places=2)  # the target at 102.5, crossed at 103
+        self.assertEqual(fake.fails, [])
+
+    def test_setup_and_the_open_run_before_any_tick(self):
+        # The funding card approved starts the program: an hourly duty must not wait an hour for its first tick.
         ondo = Ondo()
-        ondo.credit = 5.12
-        fake = run(ondo, ticks=4, marks=[100.0, 103.0, 105.2, 105.2])
-        self.assertEqual(commands(ondo, "login"), [["login", "--accept-terms"]])
-        self.assertEqual(len(fake.acp_calls), 1)
-        deposit = fake.acp_calls[0]
-        self.assertIn("--recipient", deposit)
-        self.assertEqual(deposit[deposit.index("--recipient") + 1], ADDRESS)
-        self.assertEqual(deposit[deposit.index("--amount-in") + 1], "5.15")
-        self.assertEqual(deposit[deposit.index("--chain-out") + 1], "1")
-        self.assertEqual(deposit[deposit.index("--idempotency-key") + 1], f"ot:{SERVICE}:deposit:0")
+        run(ondo, ticks=0)
+        self.assertEqual([c[0] for c in ondo.calls], ["ready", "position", "open"])
+
+    def test_waits_for_the_entry_price_then_opens(self):
+        ondo = Ondo()
+        fake = run(ondo, ticks=4, params={"ENTRY": "below", "ENTRY_PRICE": 97}, marks=[99.0, 98.0, 96.5, 96.5])
         self.assertEqual(len(commands(ondo, "open")), 1)
+        waits = [v["price"] for n, v in fake.statuses if n == "waiting_entry"]
+        self.assertEqual(waits, [100.0, 99.0, 98.0])
+        self.assertEqual(ondo.positions[0]["entry"], 96.5)
+
+    def test_above_waits_for_a_breakout(self):
+        ondo = Ondo()
+        run(ondo, ticks=2, params={"ENTRY": "above", "ENTRY_PRICE": 110}, marks=[109.0, 111.0])
+        self.assertEqual(ondo.positions[0]["entry"], 111.0)
+
+    def test_closes_at_the_market_after_close_after_hours(self):
+        ondo = Ondo(positions=[{"market": "NVDA-USD.P", "side": "long", "size": 0.4, "entry": 100.0, "lev": 2,
+                                "margin": 20, "tp": None, "sl": None}])
+        state = {"opened": {"size": 0.4, "price": 100.0, "at": time.time() - 25 * 3600, "leverage": 2}, "scope": "duty"}
+        fake = run(ondo, ticks=1, state=state, params={"CLOSE_AFTER_HOURS": 24}, drop=("TAKE_PROFIT_PCT", "STOP_LOSS_PCT"))
         self.assertEqual(len(commands(ondo, "close")), 1)
         self.assertNotIn("--size", commands(ondo, "close")[0])
+        self.assertEqual(fake.dones[-1][0], "closed")
+
+    def test_repeats_up_to_max_trades_each_under_its_own_key(self):
+        ondo = Ondo()
+        fake = run(ondo, ticks=6, params={"MAX_TRADES": 2}, marks=[103.0, 100.0, 103.0, 103.0, 103.0, 103.0])
+        keys = [opt(c, "--key") for c in commands(ondo, "open")]
+        self.assertEqual(keys, [f"ot:{SERVICE}:open:0", f"ot:{SERVICE}:open:1"])
+        self.assertEqual([n for n, _ in fake.notes].count("closed_one"), 1)
         name, values = fake.dones[-1]
-        self.assertEqual(name, "closed")
-        self.assertAlmostEqual(values["pnl"], 0.26, places=2)
-        self.assertIn("opened", [n for n, _ in fake.notes])
-        self.assertIn(("holding", {"pct": 3.0}), fake.statuses)
-        self.assertEqual(fake.fails, [])
-
-    def test_every_key_fits_ondos_client_order_id(self):
-        ondo = Ondo(action="ready", available=50)
-        run(ondo, ticks=2, marks=[100.0, 106.0])
-        keys = [c[c.index("--key") + 1] for c in ondo.calls if "--key" in c]
-        self.assertTrue(keys)
-        self.assertTrue(all(len(k) <= 64 for k in keys), keys)
-
-    def test_no_deposit_when_the_account_already_covers_the_margin(self):
-        ondo = Ondo(action="ready", available=50)
-        fake = run(ondo, ticks=1)
-        self.assertEqual(fake.acp_calls, [])
-        self.assertEqual(len(commands(ondo, "open")), 1)
-
-    def test_missing_helper_ends_with_the_path_rather_than_failing_every_tick(self):
-        fake = run(Ondo(), helper=False)
-        name, values = fake.dones[-1]
-        self.assertEqual(name, "bad_settings")
-        self.assertIn("ondo.py", values["why"])
-        self.assertEqual(fake.fails, [])
+        self.assertEqual((name, values["trades"]), ("closed", 2))
+        # Ondo's target closes each at the next mark, 103: +1.2 apiece, and the second is not counted twice.
+        self.assertEqual((round(values["pnl"], 2), round(values["total"], 2)), (1.2, 2.4))
 
     def test_an_unclear_open_that_landed_is_taken_from_order_by_key_not_sent_again(self):
-        ondo = Ondo(action="ready", available=50)
+        ondo = Ondo()
 
         def lost(words):
-            ondo.do_open(Ondo.args(words))
+            ondo.do_open(args_of(words))
             return Result(None, None, "timed out")
-
         ondo.script["open"] = [lost]
         fake = run(ondo, ticks=2, marks=[100.0, 100.0])
         self.assertEqual(len(commands(ondo, "open")), 1)
-        self.assertEqual(commands(ondo, "order")[0][2], f"ot:{SERVICE}:open:0")
+        self.assertEqual(len(commands(ondo, "order")), 1)
         self.assertIn("opened", [n for n, _ in fake.notes])
 
-    def test_an_open_ondo_never_placed_is_retried_under_a_new_key_then_given_up(self):
-        ondo = Ondo(action="ready", available=50)
-        refused = Result(1, None, "error: the market moved past the agreed price; nothing was sent\n")
-        ondo.script["open"] = [refused] * 10
-        fake = run(ondo, ticks=10)
-        keys = [c[c.index("--key") + 1] for c in commands(ondo, "open")]
-        self.assertEqual(keys, [f"ot:{SERVICE}:open:{n}" for n in range(5)])
-        name, values = fake.dones[-1]
-        self.assertEqual(name, "open_failed")
-        self.assertIn("market moved", values["why"])
+    def test_an_open_refused_before_sending_keeps_its_key_for_the_next_tick(self):
+        ondo = Ondo(available=50)
+        ondo.script["open"] = [Result(1, None, "error: not opened: the market is shut. Nothing was sent"), None]
+        fake = run(ondo, ticks=1, marks=[100.0])
+        keys = [opt(c, "--key") for c in commands(ondo, "open")]
+        self.assertEqual(keys, [f"ot:{SERVICE}:open:0", f"ot:{SERVICE}:open:0"])
+        self.assertEqual(commands(ondo, "order"), [])
+        self.assertIn(("not_open", {}), fake.statuses)
 
-    def test_nothing_filled_quotes_again_next_tick(self):
-        ondo = Ondo(action="ready", available=50)
-        ondo.script["open"] = [Result(0, {"done": True, "status": "canceled", "filledSize": 0})]
-        fake = run(ondo, ticks=1)
-        keys = [c[c.index("--key") + 1] for c in commands(ondo, "open")]
-        self.assertEqual(keys, [f"ot:{SERVICE}:open:0", f"ot:{SERVICE}:open:1"])
-        self.assertIn("opened", [n for n, _ in fake.notes])
-
-    def test_stop_loss_on_price_closes(self):
-        ondo = Ondo(action="ready", available=50)
-        fake = run(ondo, ticks=2, params={"LEVERAGE": 5, "STOP_LOSS_PCT": 2, "PCT_OF": "price"},
-                   marks=[99.0, 97.9])
-        self.assertEqual(len(commands(ondo, "close")), 1)
-        self.assertEqual(fake.dones[-1][0], "closed")
-        self.assertLess(fake.dones[-1][1]["pnl"], 0)
-
-    def test_margin_basis_counts_leverage(self):
-        ondo = Ondo(action="ready", available=50)
-        fake = run(ondo, ticks=1, params={"LEVERAGE": 5}, marks=[101.0])
-        self.assertEqual(len(commands(ondo, "close")), 1)
-        self.assertEqual(fake.dones[-1][0], "closed")
-
-    def test_a_close_that_leaves_some_open_closes_the_rest_even_below_target(self):
-        ondo = Ondo(action="ready", available=50)
-        part = {"n": 0}
-
-        def half(words):
-            a = Ondo.args(words)
-            pos = ondo.positions[0]
-            words2 = words + ["--size", str(pos["size"] / 2)] if part["n"] == 0 else words
-            part["n"] += 1
-            return ondo.do_close(Ondo.args(words2) | {"--key": a["--key"]})
-
-        ondo.script["close"] = [half, None]
-        fake = run(ondo, ticks=3, marks=[105.5, 101.0, 101.0])
-        self.assertEqual(len(commands(ondo, "close")), 2)
-        self.assertEqual(fake.dones[-1][0], "closed")
-
-    def test_a_position_closed_outside_the_duty_ends_it(self):
-        ondo = Ondo(action="ready", available=50)
-        fake = run(ondo, ticks=2, marks=[100.0, 100.0],
-                   state={"ready": True, "opened": {"market": "NVDA-USD.P", "size": 0.05, "price": 100,
-                                                    "leverage": 1}})
-        self.assertEqual(fake.dones[-1][0], "gone")
+    def test_a_deposit_that_failed_or_a_credit_that_never_came_ends_it(self):
+        for step in ("deposit_failed", "short"):
+            ondo = Ondo(available=0)
+            ondo.script["ready"] = [Result(0, {"status": step, "why": "declined", "availableUsd": 0, "needUsd": 20.04})]
+            fake = run(ondo, ticks=1)
+            self.assertEqual(fake.dones[-1][0], step)
+            self.assertEqual(commands(ondo, "open"), [])
 
     def test_main_wallet_never_adds_to_a_position_it_did_not_open(self):
-        ondo = Ondo(action="ready", scope="main", available=50,
-                    positions=[{"market": "NVDA-USD.P", "side": "long", "size": 1, "entryPrice": 90, "leverage": 1}])
+        ondo = Ondo(scope="main", positions=[{"market": "NVDA-USD.P", "side": "long", "size": 1, "entry": 90.0, "lev": 1,
+                                              "margin": 90, "tp": None, "sl": None}])
         fake = run(ondo, ticks=1)
         self.assertEqual(fake.dones[-1][0], "already_holding")
         self.assertEqual(commands(ondo, "open"), [])
-        self.assertEqual([n for n, _ in fake.notes], ["main_wallet"])
+        self.assertIn(("main_wallet", {}), fake.notes)
 
     def test_main_wallet_closes_only_its_own_size(self):
-        ondo = Ondo(action="ready", scope="main", available=50)
-        fake = run(ondo, ticks=1, marks=[106.0])
-        close = commands(ondo, "close")[0]
-        self.assertEqual(close[close.index("--size") + 1], "0.05")
-        self.assertEqual(fake.dones[-1][0], "closed_main")
+        ondo = Ondo(scope="main", positions=[{"market": "NVDA-USD.P", "side": "long", "size": 1.4, "entry": 100.0,
+                                              "lev": 2, "margin": 20, "tp": None, "sl": None}])
+        state = {"opened": {"size": 0.4, "price": 100.0, "at": time.time() - 25 * 3600, "leverage": 2}, "scope": "main"}
+        run(ondo, ticks=1, state=state, params={"CLOSE_AFTER_HOURS": 24})
+        self.assertEqual(opt(commands(ondo, "close")[0], "--size"), "0.4")
 
-    def test_a_card_left_with_the_owner_ends_the_duty(self):
-        ondo = Ondo(action="ready", available=50)
-        ondo.script["open"] = [Result(0, {"done": False, "needsApproval": True, "filed": True})]
+    def test_a_wallet_that_does_not_sign_by_itself_ends_with_a_note(self):
+        ondo = Ondo()
+        ondo.script["open"] = [Result(0, {"needsApproval": True, "filed": True})]
         fake = run(ondo, ticks=1)
         self.assertEqual(fake.dones[-1][0], "needs_auto")
 
-    def test_a_deposit_the_wallet_cannot_cover_yet_waits_and_sends_again_later(self):
-        ondo = Ondo(action="ready", available=0)
-        ondo.credit = 5.12
-        fake = run(ondo, ticks=2, acp=[{"ok": False, "code": "wallet_short"}, {"executed": True}])
-        keys = [c[c.index("--idempotency-key") + 1] for c in fake.acp_calls]
-        self.assertEqual(keys, [f"ot:{SERVICE}:deposit:0", f"ot:{SERVICE}:deposit:1"])
-        self.assertIn(("waiting_funds", {}), fake.statuses)
-
-    def test_the_main_wallet_sign_in_card_waits_without_failing(self):
-        ondo = Ondo(action="login", scope="main")
-        ondo.script["login"] = [Result(0, {"done": False, "needsApproval": True})] * 3
-        fake = run(ondo, ticks=2)
+    def test_settings_that_cannot_work_end_it_once_with_the_reason(self):
+        for params, drop, words in (({}, ("TAKE_PROFIT_PCT", "STOP_LOSS_PCT"), "a way out"),
+                                    ({"ENTRY": "below"}, (), "ENTRY_PRICE"),
+                                    ({"ENTRY": "dip", "ENTRY_PRICE": 90}, (), "ENTRY is"),
+                                    ({"MAX_TRADES": 0}, (), "MAX_TRADES")):
+            fake = run(Ondo(), params=params, drop=drop)
+            self.assertEqual(fake.dones[-1][0], "bad_settings")
+            self.assertIn(words, fake.dones[-1][1]["why"])
+        fake = run(Ondo(), helper=False)
+        self.assertIn("ondo.py", fake.dones[-1][1]["why"])
         self.assertEqual(fake.fails, [])
-        self.assertEqual(fake.statuses[-1], ("sign_in_card", {}))
-        self.assertEqual(commands(ondo, "quote"), [])
+
+    def test_every_key_fits_ondos_client_order_id(self):
+        ondo = Ondo()
+        run(ondo, ticks=6, params={"MAX_TRADES": 3}, marks=[103.0, 100.0, 103.0, 100.0, 103.0, 103.0])
+        keys = [opt(c, "--key") for c in ondo.calls if "--key" in c]
+        self.assertTrue(keys)
+        self.assertTrue(all(len(k) + len(":deposit:9") <= 64 for k in keys), keys)
+
+    def test_the_recipe_names_every_note_and_status_the_program_uses(self):
+        import re
+        code = DUTY.read_text()
+        used = set(re.findall(r'bevo\.(?:done|notify|status)\("(\w+)"', code))
+        used |= {"deposit_failed", "short", "starting", "depositing", "crediting", "waiting_funds", "deposit_card",
+                 "signing_in"}
+        named = set(RECIPE["notes"]) | set(RECIPE["status"])
+        self.assertEqual(sorted(used - named), [])
+        self.assertEqual(sorted(set(RECIPE["params"]["properties"]) - set(re.findall(r'PARAMS\.get\("(\w+)"\)', code))), [])
 
 
 if __name__ == "__main__":

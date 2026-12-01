@@ -44,6 +44,7 @@ ADDRESS_PENDING_FILE = os.path.join(HOME, "address-pending.json")
 MARKETS_FILE = os.path.join(HOME, "markets.json")
 LOCK_FILE = os.path.join(HOME, ".lock")
 RATE_FILE = os.path.join(HOME, ".rate")
+READY_FILE = os.path.join(HOME, "ready.json")
 
 # Ondo's documented default for REST endpoints without their own limit is 10 a second (burst 60);
 # this stays well under it, and a read that meets a 429 backs off (`_retry_read`).
@@ -2338,6 +2339,202 @@ def _ensure_withdrawal_address(owner):
     return True
 
 
+# ---- for duties: the steps every Ondo duty needs, each safe to run on every tick --------
+
+READY_CREDIT_WAIT_S = 90 * 60
+READY_DEPOSIT_OVER = Decimal("1.03")
+# An acp send the wallet could not cover yet files nothing: a later try is a new key.
+READY_WAIT_CODES = ("pocket_pending", "pocket_empty", "wallet_short", "INSUFFICIENT_FUNDS")
+
+
+def _ledger_fate(key):
+    """What became of an acp send, as `bevo.settled` reads the same ledger row."""
+    row = _butler(["bevo-read", "request", key, "--route", "trade", "--json"])
+    if not row:
+        return "waiting"
+    state, card = row.get("state") or row.get("status"), row.get("approvalStatus")
+    if state == "executed" or (state == "manual" and card == "confirmed"):
+        return "executed"
+    if state == "manual" and card == "superseded" and row.get("approvalWithdrawnBy") == "pocket_top_up":
+        return "again"
+    if state == "refused" or (state == "manual" and card in ("rejected", "superseded", "expired", "failed")):
+        return "dropped"
+    if state == "manual" and card == "pending":
+        return "approval"
+    if state in ("unknown", "not_found"):
+        return "unknown"
+    return "waiting"
+
+
+def ready(owner, need, deposit, key, accept_terms=False):
+    """The account signed in, its API key made, and at least `need` dollars free to trade, with
+    the next missing step done now: the sign-in, one deposit from the wallet, or the wait for
+    Ondo's credit. Run it on every tick and trade only on `status: ready`.
+
+    One deposit per key, ever: a send that filed nothing (the wallet not funded yet) is tried
+    again under a new attempt; once one is sent, only reads follow. The attempt is kept in
+    READY_FILE, and a lost file resends under the same key, which Butler's ledger refuses twice."""
+    need_usd = _positive(need, "--need")
+    status = key_status(owner)
+    if status["action"] in ("open-account", "login"):
+        got = login(owner, accept_terms)
+        if not got.get("done"):
+            return {"status": "signing_in", **{k: got[k] for k in ("needsApproval", "key", "card", "check", "next")
+                                              if k in got}}
+    bal = call(owner, "GET", "/v1/perps/balance")
+    available = D(bal["availableMargin"])
+    out = {"availableUsd": _usd_down(available), "needUsd": float(need_usd)}
+    if available >= need_usd:
+        return {"status": "ready", **out}
+
+    slot = f"{owner}:{key}"
+    book = _read_json(READY_FILE) or {}
+    mine = book.get(slot) or {}
+
+    def save():
+        book[slot] = mine
+        _write_private(READY_FILE, book)
+
+    sent = mine.get("sent")
+    if sent:
+        out["depositUsd"] = sent["amount"]
+        fate = _ledger_fate(sent["key"])
+        if fate == "approval":
+            return {"status": "deposit_card", **out}
+        if fate == "waiting":
+            return {"status": "depositing", **out}
+        if fate == "again":
+            mine.update(sent=None, attempt=int(mine.get("attempt") or 0) + 1)
+            save()
+            return {"status": "waiting_funds", **out}
+        if fate == "dropped":
+            return {"status": "deposit_failed", "why": "the deposit was declined or failed; nothing reached Ondo", **out}
+        if time.time() - float(sent["at"]) > READY_CREDIT_WAIT_S:
+            return {"status": "short", **out}
+        return {"status": "crediting", **out}
+
+    amount = (_positive(deposit, "--deposit") if deposit is not None
+              else max(_ceil((need_usd - available) * READY_DEPOSIT_OVER, Decimal("0.01")), Decimal(1)))
+    attempt = int(mine.get("attempt") or 0)
+    send_key = f"{key}:deposit:{attempt}"
+    plan = deposit_plan(owner, _text(amount))
+    got = _butler(["acp", "trade", "--token-in", "usdc", "--amount-in", _text(amount), "--token-out", "usdc",
+                   "--chain-out", str(plan["chainId"]), "--recipient", plan["depositAddress"],
+                   "--idempotency-key", send_key], timeout=300)
+    state, code = got.get("status"), got.get("code")
+    out["depositUsd"] = float(amount)
+    if not got or state in ("unknown_outcome", "not_found"):
+        return {"status": "depositing", **out}  # nothing known: the same key goes again
+    if code in READY_WAIT_CODES:
+        mine["attempt"] = attempt + 1
+        save()
+        return {"status": "waiting_funds", **out}
+    if (got.get("executed") or got.get("asked") or got.get("ok") or code == "IDEMPOTENT_IN_FLIGHT"
+            or state in ("accepted", "executed", "manual_signing_required", "unknown")
+            or code == "IDEMPOTENT_UNKNOWN_OUTCOME"):
+        mine["sent"] = {"key": send_key, "amount": float(amount), "at": time.time()}
+        save()
+        return {"status": "deposit_card" if state == "manual_signing_required" else "depositing", **out}
+    return {"status": "deposit_failed", "why": str(got.get("error") or got.get("message") or state or code or
+                                                   "the send was refused")[:200], **out}
+
+
+def _fill_time(value):
+    if isinstance(value, (int, float)) or (isinstance(value, str) and re.fullmatch(r"\d+(\.\d+)?", value)):
+        t = float(value)
+        return t / 1000 if t > 1e11 else t
+    try:
+        import datetime
+        return datetime.datetime.fromisoformat(str(value).replace("Z", "+00:00")).timestamp()
+    except ValueError:
+        return None
+
+
+def position(owner, symbol, since=None):
+    """One market's position, with its result worked out: `pnlPctOfMargin` (the unrealised result
+    on the owner's own money) and `movePct` (the price move in the position's favour). With
+    `since` (unix seconds), the fills since then as `realizedSince`."""
+    name = _pair(symbol)["market"]
+    held = next((p for p in _positions(owner) if p["market"] == name), None)
+    out = {"market": name, "held": held is not None}
+    if held:
+        row = _position_row(held)
+        entry, mark, size = D(held["averageEntryPrice"]), D(held["markPrice"]), abs(D(held["netQuantity"]))
+        lev = D(held.get("leverage") or 1)
+        sign = 1 if held["direction"] == "long" else -1
+        if entry > 0 and size > 0:
+            row["pnlPctOfMargin"] = float(round(D(held["unrealizedPnl"]) / (entry * size / lev) * 100, 4))
+            row["movePct"] = float(round((mark - entry) / entry * 100 * sign, 4))
+        out.update(row)
+    if since is not None:
+        start = float(since)
+        pnl = fee = size_closed = Decimal(0)
+        count = 0
+        for f in call(owner, "GET", f"/v1/perps/fills?limit=100&market={urllib.parse.quote(name)}") or []:
+            at = _fill_time(f.get("time"))
+            if at is None or at < start:
+                continue
+            count += 1
+            pnl += D(f.get("pnl") or 0)
+            fee += D(f.get("fee") or 0) - D(f.get("feeRebate") or 0)
+            if D(f.get("pnl") or 0) != 0:
+                size_closed += D(f.get("size") or 0)
+        out["realizedSince"] = {"fills": count, "realizedPnlUsd": float(pnl), "feesUsd": float(fee),
+                                "closedSize": float(size_closed)}
+    return out
+
+
+def _pct_stops(side, base, lev, pair, stop_loss_pct, take_profit_pct, pct_of):
+    """Stop and target prices from percents, measured from the expected fill price: on the
+    owner's own money (margin, so a price move of pct / leverage) or on the price."""
+    step = D(pair["quoteIncrement"])
+    scale = lev if pct_of == "margin" else Decimal(1)
+    sign = 1 if side == "buy" else -1
+    out = {}
+    if stop_loss_pct is not None:
+        move = _positive(stop_loss_pct, "--stop-loss-pct") / 100 / scale
+        if move >= 1:
+            raise Refused("that stop is at or past zero; nothing was sent")
+        out["stop_loss"] = _text(_floor(base * (1 - sign * move), step))
+    if take_profit_pct is not None:
+        move = _positive(take_profit_pct, "--take-profit-pct") / 100 / scale
+        if sign < 0 and move >= 1:
+            raise Refused("that target is at or past zero; nothing was sent")
+        out["take_profit"] = _text(_floor(base * (1 + sign * move), step))
+    return out
+
+
+def open_for(owner, a):
+    """`open --margin` (or `--usd`): quote and open in one step, with stops as percents if given.
+    A key that already placed its order answers that order, replayed, before anything is quoted."""
+    if [a.margin, a.usd].count(None) != 1:
+        raise Refused("give one of --margin or --usd, or --size with --worst-price")
+    if (a.stop_loss_pct is not None and a.stop_loss is not None) or (
+            a.take_profit_pct is not None and a.take_profit is not None):
+        raise Refused("give a stop or target as a price or as a percent, not both")
+    existing = _order_by_key(owner, _client_id(a.key))
+    if existing:
+        row = _settled(owner, existing, a.limit is None or a.ioc)
+        row.update({"replayed": True, "note": "this key already placed this order; nothing new was sent"})
+        return row
+    q = quote(owner, a.market, a.side, a.usd, a.margin, a.leverage, a.limit, None, None, a.slippage)
+    if not q.get("tradeable"):
+        raise Refused("not opened: " + "; ".join(q.get("reasons") or ["Ondo cannot take it now"]) + ". Nothing was sent")
+    pair = _pair(q["market"])
+    side = "buy" if a.side == "long" else "sell"
+    stops = _pct_stops(side, D(str(q.get("limit_price") or q["price"])), D(q["leverage"]), pair,
+                       a.stop_loss_pct, a.take_profit_pct, a.pct_of)
+    stop_loss, take_profit = stops.get("stop_loss", a.stop_loss), stops.get("take_profit", a.take_profit)
+    liq = q.get("liquidation_price_est")
+    if stop_loss is not None and liq is not None and (
+            (D(stop_loss) <= D(str(liq))) if side == "buy" else (D(stop_loss) >= D(str(liq)))):
+        raise Refused(f"a stop at {stop_loss} is past the estimated liquidation price ({liq}): it would never "
+                      "trigger. Nothing was sent")
+    return open_position(owner, q["market"], a.side, _text(D(str(q["size"]))), str(q["leverage"]),
+                         None if a.limit is not None else _text(D(str(q["worst_price"]))), a.limit, a.post_only,
+                         stop_loss, take_profit, a.key, place=False, ioc=a.ioc)
+
+
 def _hands_free(owner, prepared):
     """In a duty, ask the duty's own wallet for the approval at once and carry the action out
     when it signs. A duty whose wallet does not sign by itself leaves the card with the owner."""
@@ -2466,7 +2663,14 @@ def main(argv):
     q.add_argument("--margin", help="the owner's own dollars in it; the position is this times the leverage")
     q.add_argument("--size", help="the position in the asset (0.3 NVDA), when that is how the owner said it")
     q.add_argument("--slippage", help=f"percent past the best price a fill may reach; {DEFAULT_SLIPPAGE_PCT} by default")
-    o.add_argument("--size", required=True)
+    o.add_argument("--size", help="the position in the asset; or --margin / --usd to quote and open in one step")
+    o.add_argument("--margin", help="the owner's own dollars in it: quote and open in one step")
+    o.add_argument("--usd", help="the position's size in dollars: quote and open in one step")
+    o.add_argument("--slippage", help="with --margin / --usd: percent past the best price a fill may reach")
+    o.add_argument("--stop-loss-pct", help="with --margin / --usd: the stop as a percent, measured as --pct-of says")
+    o.add_argument("--take-profit-pct", help="with --margin / --usd: the target as a percent")
+    o.add_argument("--pct-of", choices=["margin", "price"], default="margin",
+                   help="margin: on the owner's own money (a price move of pct / leverage); price: the price move")
     o.add_argument("--worst-price")
     o.add_argument("--post-only", action="store_true")
     o.add_argument("--ioc", action="store_true", help="with --limit: fill what it can now, cancel the rest")
@@ -2517,6 +2721,14 @@ def main(argv):
     fl.add_argument("--market")
     fl.add_argument("--limit", type=int, default=20)
     owned("deposit-plan").add_argument("--amount", required=True)
+    rd = owned("ready")
+    rd.add_argument("--need", required=True, help="dollars the next open needs free in the account")
+    rd.add_argument("--deposit", help="what to send in when short; the shortfall plus 3%% by default")
+    rd.add_argument("--key", required=True, help="the duty's own key for this setup; one deposit per key, ever")
+    rd.add_argument("--accept-terms", action="store_true")
+    ps = owned("position")
+    ps.add_argument("--market", required=True)
+    ps.add_argument("--since", help="unix seconds: add the fills since then (realizedSince)")
     wd = owned("withdraw")
     wd.add_argument("--amount", required=True)
     wd.add_argument("--key", required=True)
@@ -2528,7 +2740,7 @@ def main(argv):
         return market(a.market)
     owner = _owner(a.owner)
     out = _run(a, owner)
-    if IN_DUTY and a.cmd == "status":
+    if IN_DUTY and a.cmd in ("status", "ready"):
         out["walletScope"] = "main" if ON_MAIN else "duty"
         if ON_MAIN:
             out["mainWallet"] = ("This duty trades the owner's own Ondo account from their main wallet: say so in "
@@ -2550,7 +2762,11 @@ def _run(a, owner):
     if a.cmd == "quote":
         return quote(owner, a.market, a.side, a.usd, a.margin, a.leverage, a.limit, a.stop_loss, a.take_profit, a.slippage,
                      a.size)
+    if a.cmd == "open" and a.size is None:
+        return open_for(owner, a)
     if a.cmd == "open":
+        if a.margin is not None or a.usd is not None or a.stop_loss_pct is not None or a.take_profit_pct is not None:
+            raise Refused("--margin, --usd and the percent stops replace --size and --worst-price; give one way")
         return open_position(owner, a.market, a.side, a.size, a.leverage, a.worst_price, a.limit, a.post_only,
                              a.stop_loss, a.take_profit, a.key, place=False, ioc=a.ioc)
     if a.cmd == "close":
@@ -2599,6 +2815,10 @@ def _run(a, owner):
         return deposit_plan(owner, a.amount)
     if a.cmd == "deposits":
         return deposits(owner)
+    if a.cmd == "ready":
+        return ready(owner, a.need, a.deposit, a.key, a.accept_terms)
+    if a.cmd == "position":
+        return position(owner, a.market, a.since)
     if a.cmd == "withdraw":
         return withdraw(owner, a.amount, None, a.key, place=False)
     if a.cmd == "withdrawals":

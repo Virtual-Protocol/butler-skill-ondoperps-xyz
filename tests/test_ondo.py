@@ -1,5 +1,6 @@
 """`scripts/ondo.py` against a fake Ondo Perps: the login, quotes, orders and withdrawals."""
 import contextlib
+import datetime
 import importlib.util
 import io
 import json
@@ -72,6 +73,7 @@ class FakeOndo:
         self.stop_bodies = []
         self.twap_stopped = False
         self.deposit_addresses = []
+        self.fills = []
 
     def place(self, body):
         resting = body.get("timeInForce") == "GTC"
@@ -146,6 +148,8 @@ class FakeOndo:
         if path == "/v1/account":
             return {"accountID": "42", "accountState": "open", "termsVersion": self.terms, "withdrawalFeeUSD": "1",
                     "disabledFunctionality": {}, "cooldownPeriodSecs": 0}
+        if path.startswith("/v1/perps/fills"):
+            return self.fills
         if path == "/v1/perps/balance":
             return self.balance
         if path == "/v1/perps/positions":
@@ -539,6 +543,119 @@ class LoginTest(OndoTest):
         self.assertIn("Sign Butler in", unread["card"])
         self.butler.approve(unread)
         self.assertEqual(self.ondo.account(OWNER)["exists"], True)
+
+
+class ForDutiesTest(OndoTest):
+    """`ready`, `position` and the one-step `open`: the steps every Ondo duty needs."""
+
+    def setUp(self):
+        super().setUp()
+        self.ondo.IN_DUTY = True
+        self.butler.auto = True
+
+    def broke(self):
+        self.fake.balance.update(availableMargin="0", withdrawableMargin="0", marginBalance="0", walletBalance="0")
+
+    def ready(self, need="50", deposit=None, key="d1:setup"):
+        argv = ["ready", "--need", need, "--key", key, "--accept-terms"] + (["--deposit", deposit] if deposit else [])
+        return self.ondo.main(argv)
+
+    def test_ready_signs_in_and_answers_ready_when_the_account_covers_the_need(self):
+        got = self.ready()
+        self.assertEqual((got["status"], got["availableUsd"]), ("ready", 1000.0))
+        self.assertEqual(self.fake.signer, OWNER)
+        self.assertEqual(self.butler.trades, [])
+
+    def test_ready_deposits_once_then_only_reads_until_ondo_credits_it(self):
+        self.broke()
+        got = self.ready()
+        self.assertEqual((got["status"], got["depositUsd"]), ("depositing", 51.5))
+        trade = self.butler.trades[0]
+        opt = lambda name: trade[trade.index(name) + 1]
+        self.assertEqual((opt("--amount-in"), opt("--chain-out"), opt("--idempotency-key")), ("51.5", "1", "d1:setup:deposit:0"))
+        self.assertEqual(opt("--recipient"), self.fake.deposit_addresses[0]["address"])
+        self.assertEqual(self.ready()["status"], "crediting")
+        self.fake.balance["availableMargin"] = "51"
+        self.assertEqual(self.ready()["status"], "ready")
+        self.assertEqual(len(self.butler.trades), 1)
+
+    def test_ready_tries_a_new_key_when_the_wallet_could_not_cover_the_send_yet(self):
+        self.broke()
+        self.butler.trade_answer = lambda argv: {"status": "refused", "code": "wallet_short"}
+        self.assertEqual(self.ready(deposit="30")["status"], "waiting_funds")
+        self.butler.trade_answer = None
+        self.assertEqual(self.ready(deposit="30")["status"], "depositing")
+        keys = [t[t.index("--idempotency-key") + 1] for t in self.butler.trades]
+        self.assertEqual(keys, ["d1:setup:deposit:0", "d1:setup:deposit:1"])
+        self.assertEqual(self.butler.trades[1][self.butler.trades[1].index("--amount-in") + 1], "30")
+
+    def test_ready_reports_a_card_a_declined_deposit_and_a_credit_that_never_came(self):
+        self.broke()
+        self.butler.auto = False
+        self.ondo.IN_DUTY = False
+        self.butler.approve(self.ondo.login(OWNER, True))
+        self.ondo.login(OWNER, True)
+        self.assertEqual(self.ondo.ready(OWNER, "50", None, "c1")["status"], "deposit_card")
+        self.assertEqual(self.ondo.ready(OWNER, "50", None, "c1")["status"], "deposit_card")
+        self.butler.ledger["c1:deposit:0"] = {"state": "manual", "approvalStatus": "rejected"}
+        self.assertEqual(self.ondo.ready(OWNER, "50", None, "c1")["status"], "deposit_failed")
+        self.butler.ledger["c1:deposit:0"] = {"state": "executed"}
+        book = json.loads(pathlib.Path(self.ondo.READY_FILE).read_text())
+        book[f"{OWNER}:c1"]["sent"]["at"] -= 91 * 60
+        pathlib.Path(self.ondo.READY_FILE).write_text(json.dumps(book))
+        self.assertEqual(self.ondo.ready(OWNER, "50", None, "c1")["status"], "short")
+        self.assertEqual(len(self.butler.trades), 1)
+
+    def test_ready_never_sends_twice_even_with_its_file_lost(self):
+        self.broke()
+        self.ready()
+        os.remove(self.ondo.READY_FILE)
+        self.ready()
+        keys = {t[t.index("--idempotency-key") + 1] for t in self.butler.trades}
+        self.assertEqual(keys, {"d1:setup:deposit:0"})
+
+    def test_position_works_out_the_result_on_margin_and_on_price_and_the_fills_since(self):
+        self.ready()
+        self.fake.positions = [{"market": "NVDA-USD.P", "direction": "long", "netQuantity": "1", "averageEntryPrice": "100",
+                                "markPrice": "102", "leverage": "2", "unrealizedPnl": "2", "usedMargin": "50"}]
+        got = self.ondo.main(["position", "--market", "NVDA"])
+        self.assertEqual((got["held"], got["pnlPctOfMargin"], got["movePct"]), (True, 4.0, 2.0))
+        self.fake.positions = []
+        self.fake.fills = [{"time": "2026-12-01T10:00:00Z", "market": "NVDA-USD.P", "price": "100", "size": "1", "pnl": "0", "fee": "0.05"},
+                           {"time": "2026-12-01T12:00:00Z", "market": "NVDA-USD.P", "price": "105", "size": "1", "pnl": "5", "fee": "0.05"}]
+        since = str(datetime.datetime(2026, 12, 1, 11, tzinfo=datetime.timezone.utc).timestamp())
+        got = self.ondo.main(["position", "--market", "NVDA", "--since", since])
+        self.assertEqual((got["held"], got["realizedSince"]),
+                         (False, {"fills": 1, "realizedPnlUsd": 5.0, "feesUsd": 0.05, "closedSize": 1.0}))
+
+    def test_open_by_margin_quotes_and_opens_in_one_step_with_its_stops_at_ondo(self):
+        self.ready()
+        got = self.ondo.main(["open", "--market", "NVDA", "--side", "long", "--margin", "20", "--leverage", "2",
+                              "--take-profit-pct", "5", "--stop-loss-pct", "3", "--key", "d1:open:0"])
+        self.assertEqual(got["done"], True)
+        body = self.fake.posts("/v1/perps/orders")[0][2]
+        # 2x on margin: +5% is a 2.5% move, -3% a 1.5% move, from the expected fill (the 100.00 ask).
+        self.assertEqual((body["takeProfit"], body["stopLoss"]), ({"triggerPrice": "102.5"}, {"triggerPrice": "98.5"}))
+        self.assertEqual(body["size"], "0.4")
+        self.fake.balance["availableMargin"] = "0"
+        again = self.ondo.main(["open", "--market", "NVDA", "--side", "long", "--margin", "20", "--leverage", "2",
+                                "--take-profit-pct", "5", "--key", "d1:open:0"])
+        self.assertEqual(again["replayed"], True)
+        self.assertEqual(len(self.fake.posts("/v1/perps/orders")), 1)
+
+    def test_open_by_margin_on_price_and_refusals_send_nothing(self):
+        self.ready()
+        self.ondo.main(["open", "--market", "NVDA", "--side", "short", "--margin", "20", "--leverage", "2",
+                        "--take-profit-pct", "5", "--pct-of", "price", "--key", "d1:open:1"])
+        body = self.fake.posts("/v1/perps/orders")[0][2]
+        self.assertEqual(body["takeProfit"], {"triggerPrice": "94.9"})  # 5% under the 99.90 bid
+        self.fake.balance["availableMargin"] = "5"
+        self.assertIn("Nothing was sent", self.refused(self.ondo.main, ["open", "--market", "NVDA", "--side", "long",
+                                                                         "--margin", "20", "--leverage", "2", "--key", "d1:open:2"]))
+        self.assertIn("give one way", self.refused(self.ondo.main, ["open", "--market", "NVDA", "--side", "long", "--size", "1",
+                                                                     "--worst-price", "100.5", "--leverage", "2",
+                                                                     "--stop-loss-pct", "3", "--key", "d1:open:3"]))
+        self.assertEqual(len(self.fake.posts("/v1/perps/orders")), 1)
 
 
 class DutyTest(OndoTest):

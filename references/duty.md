@@ -2,7 +2,8 @@
 
 A duty trades Ondo from its own wallet, with an Ondo account of its own, and runs the same
 helper commands as a chat. Read this before filing one. One position opened and closed at a
-target or stop is the `ondo-trade` template (`SKILL.md`, Duty usage), with no code to write;
+target or stop (opened now or once a price is reached, up to N times, closed by a time too) is
+the `ondo-trade` template (`SKILL.md`, Duty usage), with no code to write;
 everything below about the owner's yes and filing still applies to it. Anything else: write
 the program the way the duty-code skill shows.
 
@@ -114,62 +115,69 @@ run `card`.
 A duty with its own wallet is filed paused, and its program starts the moment the owner
 approves the funding card. The code above its trigger loop runs then, and that is where the
 Ondo account is set up, not in the first tick: a timer fires on the clock's marks, so an
-hourly duty's first tick can be an hour away. Keep each step's progress in
-`bevo.state["setup"]`, so a restart picks up where it stopped. In order:
+hourly duty's first tick can be an hour away.
 
-1. **The account.** `status`; on `action: open-account`, `login --accept-terms`. It opens the
-   duty wallet's own account, makes the API key every action runs on, and makes the wallet
-   its withdrawal address (`withdrawalAddress: "added"`). Go on only once `status` answers
-   `action: ready`.
-2. **Fund it.** The two commands of `SKILL.md` step 3: `deposit-plan` for the amount the owner
-   set for Ondo, then the `acp trade` to that plan's `depositAddress` on chain 1 (Ethereum).
-   Run from the duty's session, that send comes out of the duty's wallet. Save its key in
-   `bevo.state` before sending, and send once: a retry reuses that key. If the wallet's USDC
-   has not landed yet (the funding card's transfer is still on its way), the send is
-   refused and nothing moves; send again under the same key later.
-3. **Wait for the credit.** Only read: `deposits` until it shows the deposit, then `account`
-   until `availableUsd` covers the first open's margin, about five minutes after the send.
-   Never send again with a new key or a new amount; if it is unclear whether the first one
-   landed, wait and read (`SKILL.md` step 10).
+One command does the whole setup, a step at a time, and is safe on every tick:
 
-Mark the setup done in `bevo.state` only when step 3 is met. Whatever is not finished when
-the program starts (the funding still on its way, a sign-in Ondo refused, the credit not in
-yet) is finished at the top of each tick, and that tick trades nothing. Never wait for it
-with `while True` or a sleep: the next tick is the wait.
+```sh
+python3 <ONDO_SCRIPTS>/ondo.py ready --need <USD> --key <duty>:setup --accept-terms [--deposit <USD>]
+```
 
-The shape, with `setup()` called **once above the loop as well as in it**. Called only in the
+`--need` is what the next open needs free (its margin, plus a little for the fee); `--deposit`
+is what to send in when the account is short (the owner's figure; the shortfall plus 3% if
+left out). It signs the wallet in (opening its account, making the API key, adding the
+withdrawal address), sends **one** deposit from the wallet ever per `--key`, and then only
+reads until Ondo credits it. Its `status`:
+
+| `status` | Do |
+| --- | --- |
+| `ready` | trade |
+| `signing_in`, `depositing`, `crediting`, `waiting_funds` (the funding card's USDC not in the wallet yet), `deposit_card` | trade nothing this tick; the next tick carries on |
+| `deposit_failed`, `short` (credited money still short after 90 minutes) | stop: note `why` and finish |
+
+The shape, with `ready` called **once above the loop as well as in it**. Called only in the
 loop, nothing happens until the first tick:
 
 ```python
 import bevo
 
-def setup():
-    """True once steps 1-3 are done; each call carries on from bevo.state["setup"]."""
+def set_up():
+    """True once `ready` answers status: ready."""
     ...
 
-setup()                       # now: the moment the funding card is approved
+set_up()                      # now: the moment the funding card is approved
 for tick in bevo.ticks():
-    if not setup():           # not done yet: this tick trades nothing
+    if not set_up():          # not ready yet: this tick trades nothing
         continue
     ...                       # Each tick, below
 ```
 
 ## Each tick
 
-0. Setup not done: carry it on from where it stopped (above), and trade nothing this tick.
-1. `status`: anything but `action: ready` is handled first (sign-in, above).
-2. `account`: `underLiquidation: true` or a `blocked` entry means open nothing; report it.
-3. The owner's rule decides whether to act. To open: `quote` with their numbers, and go on
-   only when it answers `tradeable: true`; otherwise note its `reasons` and wait for the
-   next tick. Never resize, re-lever or switch market to make it fit.
-4. `open` with that quote's fields unchanged, or `close`, each with the tick's slot in
-   `--key` (`<duty>:<slot>:open`). A re-fire with the same key answers `replayed: true` and
-   places nothing.
-5. Note what happened from the answer: `outcome`, the size and price, and
-   `position.liquidationPrice` after an open; `realizedPnlUsd` and `feeUsd` after a close.
+1. `ready` answered `ready` (above).
+2. The owner's rule decides whether to act, from this tick's reads: `market --market <M>`
+   (`price`, public) and `position --market <M>` (`held`, `size`, `pnlPctOfMargin`: the result
+   on the owner's own money, `movePct`: the price move in the position's favour).
+3. To open, one command quotes and opens:
 
-After an unclear answer, ask Ondo with `order --key <that key>` before anything else;
-never change the key to try again.
+   ```sh
+   python3 <ONDO_SCRIPTS>/ondo.py open --market <M> --side <SIDE> --margin <USD> --leverage <N> \
+     [--take-profit-pct <P>] [--stop-loss-pct <P>] [--pct-of <BASIS>] --key <duty>:open:<n>
+   ```
+
+   `<SIDE>` is `long` or `short`; `<BASIS>` is `margin` or `price`. The target and stop are
+   placed **at Ondo** with the open, as percents from the fill (`--pct-of margin`, the default: on the owner's money, so a 5% target at 2x is a 2.5% move).
+   Ondo closes the position at them even while the duty is paused; the duty only notices
+   `held: false`. An error ending `Nothing was sent` left the key unused: the same key next
+   tick. Never resize, re-lever or switch market to make it fit.
+4. To close on the duty's own rule (a time, a signal): `close --market <M> --key <duty>:close:<n>`.
+5. Note what happened from the answer: the size and price, and `position.liquidationPrice`
+   after an open. Once `held` turns false, `position --since <unix seconds of the open>`
+   answers `realizedSince` (`realizedPnlUsd`, `feesUsd`) for the note.
+
+A re-run with the same key answers `replayed: true` and places nothing. After an unclear
+answer, ask Ondo with `order --key <that key>` before anything else; never change the key to
+try again.
 
 ## Order of an errand
 

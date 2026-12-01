@@ -87,6 +87,9 @@ class FakeButler:
         self.cards = {}
         self.calls = []
         self.locale = None
+        self.trades = []            # acp trade argv, in order
+        self.ledger = {}            # idempotency key -> the trade ledger's row, as `bevo-read request --route trade`
+        self.trade_answer = None    # a callable(argv) -> answer, to stand in for a refusal
 
     def approve(self, waiting, key=None):
         with open(waiting["messageFile"]) as f:
@@ -108,6 +111,20 @@ class FakeButler:
                     "approval": "auto" if self.auto else "card"}
         if argv[:2] == ["bevo-read", "me"]:
             return {"user": {"locale": self.locale}}
+        if argv[:2] == ["acp", "trade"]:
+            self.trades.append(argv)
+            key = opt("--idempotency-key")
+            if self.trade_answer is not None:
+                return self.trade_answer(argv)
+            if key in self.ledger:
+                return {"status": "replayed", "code": "IDEMPOTENT_IN_FLIGHT"}
+            if self.auto:
+                self.ledger[key] = {"state": "executed"}
+                return {"status": "executed", "executed": True}
+            self.ledger[key] = {"state": "manual", "approvalStatus": "pending"}
+            return {"status": "manual_signing_required", "approvalId": len(self.ledger)}
+        if argv[:2] == ["bevo-read", "request"] and "--route" in argv and opt("--route") == "trade":
+            return self.ledger.get(argv[2]) or {"state": "not_found"}
         if argv[:2] == ["bevo-read", "request"]:
             # As Butler's server answers `bevo-read request`: the card's state is `approvalStatus`.
             if argv[2] not in self.cards:
