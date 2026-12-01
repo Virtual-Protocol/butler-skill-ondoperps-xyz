@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- `ready`'s bridge from Base to Ethereum names the duty's wallet (`acp trade --wallet <walletId>`),
+  as the send to Ondo after it already did. With none, acp trade spent from whichever wallet it took
+  as active, not the one the funding card paid. A bridge that answers nothing at all three ticks
+  running is now `deposit_failed` (why: acp trade answered nothing) instead of `bridging` for
+  good; any answer starts the count again. Both seen on staging, 2026-12-01: a duty read
+  `bridging` for twenty minutes and moved nothing.
 - Every order, batch order, close and stop carries Virtuals' Ondo builder code:
   `"builderCode": {"code": "virtuals", "feeRateBpsFractional": 10}`, a 10 bps (0.10%) fee on each
   fill that Ondo pays to Virtuals. A quote's `fee_usd`, and the margin check behind it, include it.

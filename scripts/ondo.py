@@ -2374,6 +2374,7 @@ BALANCE_ACTIONS = ("open", "close", "cancel", "stops", "withdraw", "open-batch",
 
 READY_CREDIT_WAIT_S = 90 * 60
 READY_DEPOSIT_OVER = Decimal("1.03")
+BRIDGE_SILENT_MAX = 3
 # An acp send the wallet could not cover yet files nothing: a later try is a new key.
 READY_WAIT_CODES = ("pocket_pending", "pocket_empty", "wallet_short", "INSUFFICIENT_FUNDS")
 
@@ -2609,8 +2610,24 @@ def _deposit_from_duty_wallet(owner, key, amount, wallet, mine, save, out):
         return {"status": "waiting_funds", **out}  # the funding card's USDC has not landed yet
     move = min(amount, base)
     bridge_key = _money_key(owner, key, "bridge", attempt)
+    # `--wallet`: with none, acp trade spends from whichever wallet it takes as active, which need not
+    # be this one, where the funding card's USDC sits. The send to Ondo below names it the same way.
     got = _butler(["acp", "trade", "--token-in", "usdc", "--amount-in", _text(move), "--token-out", "usdc",
-                   "--chain-in", "8453", "--chain-out", "1", "--idempotency-key", bridge_key], timeout=300)
+                   "--chain-in", "8453", "--chain-out", "1", "--wallet", str(wallet["walletId"]),
+                   "--idempotency-key", bridge_key], timeout=300)
+    if not got:
+        # No answer at all means nothing was filed. A broken route would otherwise read `bridging`
+        # on every tick for good, so after a few in a row the duty is told it failed.
+        silent = int(mine.get("silent") or 0) + 1
+        mine["silent"] = silent
+        save()
+        if silent >= BRIDGE_SILENT_MAX:
+            return {"status": "deposit_failed",
+                    "why": "the move from Base to Ethereum filed nothing (acp trade answered nothing)", **out}
+        return {"status": "bridging", **out}
+    if mine.get("silent"):
+        mine["silent"] = 0
+        save()
     verdict = _placed(got)
     if verdict == "unknown":
         return {"status": "bridging", **out}

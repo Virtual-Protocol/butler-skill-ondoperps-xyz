@@ -644,7 +644,7 @@ class ForDutiesTest(OndoTest):
         opt = lambda argv, name: argv[argv.index(name) + 1] if name in argv else None
         # To the wallet's own address on Ethereum: no --recipient, so no card.
         self.assertEqual((opt(bridge, "--chain-in"), opt(bridge, "--chain-out"), opt(bridge, "--amount-in"),
-                          opt(bridge, "--recipient")), ("8453", "1", "25", None))
+                          opt(bridge, "--recipient"), opt(bridge, "--wallet")), ("8453", "1", "25", None, "w-duty"))
         self.assertEqual(self.ready(deposit="25")["status"], "bridging")  # the bridge ran; USDC not on Ethereum yet
         self.balance(8453, "5")
         self.balance(1, "24.80")
@@ -658,6 +658,29 @@ class ForDutiesTest(OndoTest):
         self.assertEqual(self.ready(need="20", deposit="25")["status"], "ready")
         self.assertEqual((len(self.butler.trades), len(self.butler.sends)), (1, 1))
         self.assertTrue(all("--recipient" not in t for t in self.butler.trades))
+
+    def test_a_bridge_that_answers_nothing_three_times_running_fails_the_deposit(self):
+        # Staging, 2026-12-01: acp trade printed nothing and the duty read `bridging` for twenty minutes.
+        self.broke()
+        self.duty_wallet(base="30")
+        self.butler.trade_answer = lambda argv: {}
+        self.assertEqual([self.ready(deposit="25")["status"] for _ in range(2)], ["bridging", "bridging"])
+        got = self.ready(deposit="25")
+        self.assertEqual(got["status"], "deposit_failed")
+        self.assertIn("answered nothing", got["why"])
+        self.assertEqual(len(self.butler.trades), 3)
+
+    def test_any_answer_from_the_bridge_starts_the_silent_count_again(self):
+        self.broke()
+        self.duty_wallet(base="30")
+        self.butler.trade_answer = lambda argv: {}
+        self.ready(deposit="25")
+        self.ready(deposit="25")
+        self.butler.trade_answer = lambda argv: {"status": "unknown_outcome"}
+        self.assertEqual(self.ready(deposit="25")["status"], "bridging")
+        self.butler.trade_answer = lambda argv: {}
+        self.assertEqual([self.ready(deposit="25")["status"] for _ in range(2)], ["bridging", "bridging"])
+        self.assertEqual(self.ready(deposit="25")["status"], "deposit_failed")
 
     def test_a_duty_wallet_already_on_ethereum_sends_without_bridging(self):
         self.broke()
