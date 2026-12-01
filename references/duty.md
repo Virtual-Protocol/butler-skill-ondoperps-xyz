@@ -127,6 +127,10 @@ One command does the whole setup, a step at a time, and is safe on every tick:
 python3 <ONDO_SCRIPTS>/ondo.py ready --need <USD> --key <duty>:setup --accept-terms [--deposit <USD>]
 ```
 
+`<duty>` in every key here is **the duty's own id**, `bevo.SERVICE_ID`, never a name made from the
+market or side: Butler's ledger holds the owner's keys across all their duties, so two duties on
+`ondo-nvda-long` would answer each other's orders. (`ready` adds the wallet to its own keys too.)
+
 `--need` is what the next open needs free (its margin, plus a little for the fee); `--deposit`
 is what to send in when the account is short (the owner's figure; the shortfall plus 3% if
 left out). It signs the wallet in (opening its account, making the API key), makes the wallet

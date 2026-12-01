@@ -558,6 +558,9 @@ class ForDutiesTest(OndoTest):
     def broke(self):
         self.fake.balance.update(availableMargin="0", withdrawableMargin="0", marginBalance="0", walletBalance="0")
 
+    def mk(self, key, kind, attempt):
+        return self.ondo._money_key(OWNER, key, kind, attempt)
+
     def ready(self, need="50", deposit=None, key="d1:setup"):
         argv = ["ready", "--need", need, "--key", key, "--accept-terms"] + (["--deposit", deposit] if deposit else [])
         return self.ondo.main(argv)
@@ -574,7 +577,7 @@ class ForDutiesTest(OndoTest):
         self.assertEqual((got["status"], got["depositUsd"]), ("depositing", 51.5))
         trade = self.butler.trades[0]
         opt = lambda name: trade[trade.index(name) + 1]
-        self.assertEqual((opt("--amount-in"), opt("--chain-out"), opt("--idempotency-key")), ("51.5", "1", "d1:setup:deposit:0"))
+        self.assertEqual((opt("--amount-in"), opt("--chain-out"), opt("--idempotency-key")), ("51.5", "1", self.mk("d1:setup", "deposit", 0)))
         self.assertEqual(opt("--recipient"), self.fake.deposit_addresses[0]["address"])
         self.assertEqual(self.ready()["status"], "crediting")
         self.fake.balance["availableMargin"] = "51"
@@ -588,7 +591,7 @@ class ForDutiesTest(OndoTest):
         self.butler.trade_answer = None
         self.assertEqual(self.ready(deposit="30")["status"], "depositing")
         keys = [t[t.index("--idempotency-key") + 1] for t in self.butler.trades]
-        self.assertEqual(keys, ["d1:setup:deposit:0", "d1:setup:deposit:1"])
+        self.assertEqual(keys, [self.mk("d1:setup", "deposit", 0), self.mk("d1:setup", "deposit", 1)])
         self.assertEqual(self.butler.trades[1][self.butler.trades[1].index("--amount-in") + 1], "30")
 
     def test_ready_reports_a_card_a_declined_deposit_and_a_credit_that_never_came(self):
@@ -604,9 +607,9 @@ class ForDutiesTest(OndoTest):
         self.butler.approve(address)
         self.assertEqual(self.ondo.ready(OWNER, "50", None, "c1")["status"], "deposit_card")
         self.assertEqual(self.ondo.ready(OWNER, "50", None, "c1")["status"], "deposit_card")
-        self.butler.ledger["c1:deposit:0"] = {"state": "manual", "approvalStatus": "rejected"}
+        self.butler.ledger[self.mk("c1", "deposit", 0)] = {"state": "manual", "approvalStatus": "rejected"}
         self.assertEqual(self.ondo.ready(OWNER, "50", None, "c1")["status"], "deposit_failed")
-        self.butler.ledger["c1:deposit:0"] = {"state": "executed"}
+        self.butler.ledger[self.mk("c1", "deposit", 0)] = {"state": "executed"}
         book = json.loads(pathlib.Path(self.ondo.READY_FILE).read_text())
         book[f"{OWNER}:c1"]["sent"]["at"] -= 91 * 60
         pathlib.Path(self.ondo.READY_FILE).write_text(json.dumps(book))
@@ -619,7 +622,7 @@ class ForDutiesTest(OndoTest):
         os.remove(self.ondo.READY_FILE)
         self.ready()
         keys = {t[t.index("--idempotency-key") + 1] for t in self.butler.trades}
-        self.assertEqual(keys, {"d1:setup:deposit:0"})
+        self.assertEqual(keys, {self.mk("d1:setup", "deposit", 0)})
 
     def duty_wallet(self, base="0", eth="0"):
         self.butler.wallets = [{"walletId": "w-duty", "address": self.ondo.checksum(OWNER), "boundDutyId": "d1",
@@ -673,7 +676,7 @@ class ForDutiesTest(OndoTest):
         os.remove(self.ondo.READY_FILE)
         self.ready()
         keys = {s[s.index("--idempotency-key") + 1] for s in self.butler.sends}
-        self.assertEqual(keys, {"d1:setup:deposit:0"})
+        self.assertEqual(keys, {self.mk("d1:setup", "deposit", 0)})
 
     def test_a_duty_on_the_main_wallet_still_deposits_in_one_bridge_to_ondo(self):
         self.broke()
@@ -724,6 +727,28 @@ class ForDutiesTest(OndoTest):
         # The address-book read runs on the key alone; the two session-only calls carry both.
         self.assertEqual(self.fake.both, ["/v1/auth/erc-4361/address_book/get_challenge",
                                           "/v1/auth/erc-4361/address_book/complete_challenge"])
+
+    def test_two_wallets_passing_the_same_key_never_share_a_bridge(self):
+        # Staging, 2026-12-01: two NVDA duties both passed --key ondo-nvda-long:setup; the ledger is
+        # the owner's, so the second got the first's executed bridge back and moved nothing.
+        other = "0x" + "4a" * 20
+        self.assertNotEqual(self.ondo._money_key(OWNER, "ondo-nvda-long:setup", "bridge", 0),
+                            self.ondo._money_key(other, "ondo-nvda-long:setup", "bridge", 0))
+        long_key = self.ondo._money_key(OWNER, "x" * 200, "bridge", 0)
+        self.assertLessEqual(len(long_key), 128)
+        self.assertTrue(re.fullmatch(r"[A-Za-z0-9:_.-]+", self.ondo._money_key(OWNER, "a key/with @odd", "bridge", 0)))
+
+    def test_an_executed_row_older_than_the_attempt_is_an_earlier_trade_and_is_placed_again(self):
+        self.broke()
+        self.duty_wallet(base="15")
+        self.assertEqual(self.ready(deposit="15")["status"], "bridging")
+        first = self.butler.trades[0][self.butler.trades[0].index("--idempotency-key") + 1]
+        # The ledger answers with a row an hour older than this bridge: someone else's trade.
+        self.butler.ledger[first] = {"state": "executed", "updatedAt": "2020-01-01T00:00:00Z"}
+        self.assertEqual(self.ready(deposit="15")["status"], "bridging")
+        self.assertEqual(self.ready(deposit="15")["status"], "bridging")
+        keys = [t[t.index("--idempotency-key") + 1] for t in self.butler.trades]
+        self.assertEqual(keys, [first, self.mk("d1:setup", "bridge", 1)])
 
     def test_platforms_are_refreshed_after_a_change_and_after_a_credit_never_after_a_replay(self):
         spawned = []
@@ -1052,6 +1077,8 @@ class QuoteTest(OndoTest):
         self.assertTrue(q["tradeable"], q["reasons"])
         self.assertEqual((q["size"], q["position_usd"], q["margin_usd"]), (5.0, 500.0, 100.0))
         self.assertEqual(q["worst_price"], 100.5)
+        # Ondo's 5 bps taker fee plus our 10 bps builder fee on 500.
+        self.assertEqual(q["fee_usd"], 0.75)
         self.assertEqual(q["account"], {"equityUsd": 1000.0, "availableUsd": 1000.0, "positions": []})
         # 1000 of equity behind 5 NVDA at 100: the position alone cannot be liquidated.
         self.assertIsNone(q["liquidation_price_est"])
@@ -1118,7 +1145,8 @@ class OrderTest(OndoTest):
         body = self.fake.posts("/v1/perps/orders")[0][2]
         self.assertEqual(body, {"market": "NVDA-USD.P", "side": "buy", "type": "limit", "price": "100.5", "size": "5",
                                 "timeInForce": "IOC", "clientOrderId": "op_nvda_1_open",
-                                "stopLoss": {"triggerPrice": "90"}})
+                                "stopLoss": {"triggerPrice": "90"},
+                                "builderCode": {"code": "virtuals", "feeRateBpsFractional": 10}})
         self.assertEqual(self.fake.leverage, "5")
         self.assertEqual(out["outcome"], "filled")
 
@@ -1157,6 +1185,7 @@ class OrderTest(OndoTest):
         body = self.fake.posts("/v1/perps/orders")[0][2]
         self.assertEqual((body["side"], body["size"], body["reduceOnly"], body["timeInForce"]), ("sell", "5", True, "IOC"))
         self.assertEqual(body["price"], "99.4")
+        self.assertEqual(body["builderCode"], {"code": "virtuals", "feeRateBpsFractional": 10})
         self.assertEqual(out["stillOpen"], 0)
 
     def test_a_close_ondo_will_not_take_as_ioc_goes_as_its_market_order(self):
@@ -1167,6 +1196,7 @@ class OrderTest(OndoTest):
         body = self.fake.posts("/v1/perps/orders")[-1][2]
         self.assertEqual((body["type"], body["side"], body["reduceOnly"]), ("market", "buy", True))
         self.assertNotIn("timeInForce", body)
+        self.assertEqual(body["builderCode"], {"code": "virtuals", "feeRateBpsFractional": 10})
 
 
 class ApprovalTest(OndoTest):
@@ -1295,8 +1325,10 @@ class MoreOrderTypesTest(OndoTest):
         with open(card["readingFile"]) as f:
             self.assertIn("rests until then", json.load(f)["Fills"])
         out = self.approve(card, "k:tp")
-        self.assertEqual({k: self.body()[k] for k in ("side", "price", "size", "timeInForce", "reduceOnly")},
-                         {"side": "sell", "price": "103", "size": "5", "timeInForce": "GTC", "reduceOnly": True})
+        sent = ("side", "price", "size", "timeInForce", "reduceOnly", "builderCode")
+        self.assertEqual({k: self.body()[k] for k in sent},
+                         {"side": "sell", "price": "103", "size": "5", "timeInForce": "GTC", "reduceOnly": True,
+                          "builderCode": {"code": "virtuals", "feeRateBpsFractional": 10}})
         self.assertEqual((out["outcome"], out["stillOpen"]), ("resting on the book", 5.0))
         self.assertIn("Give one", self.refused(self.run_cli, "close", "--market", "NVDA", "--limit", "103",
                                               "--slippage", "1", "--key", "k:tp2"))
@@ -1309,6 +1341,7 @@ class MoreOrderTypesTest(OndoTest):
             self.assertIn("closes 2 of it", json.load(f)["How it works"])
         self.approve(card, "k:part")
         self.assertEqual(self.fake.stop_bodies[-1]["quantity"], "2")
+        self.assertEqual(self.fake.stop_bodies[-1]["builderCode"], {"code": "virtuals", "feeRateBpsFractional": 10})
         self.assertIn("more than is held", self.refused(self.run_cli, "stops", "--market", "NVDA", "--stop-loss", "90",
                                                        "--quantity", "9", "--key", "k:part2"))
 
@@ -1343,6 +1376,7 @@ class MoreOrderTypesTest(OndoTest):
         out = self.approve(card, "k:batch")
         sent = self.fake.posts("/v1/perps/orders/batch")[0][2]["orders"]
         self.assertEqual([(b["timeInForce"], b.get("postOnly")) for b in sent], [("IOC", None), ("GTC", True)])
+        self.assertEqual([b["builderCode"] for b in sent], [{"code": "virtuals", "feeRateBpsFractional": 10}] * 2)
         self.assertEqual(len(out["placed"]), 2)
         self.assertTrue(self.run_cli("open-batch", "--orders-file", path, "--key", "k:batch")["replayed"])
         inline = self.run_cli("open-batch", "--orders", json.dumps(orders), "--key", "k:batch-inline")

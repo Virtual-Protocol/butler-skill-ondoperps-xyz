@@ -55,6 +55,9 @@ RENEW_BEFORE = 300
 # The one script that reads the vault. It answers on a descriptor of ours, never on stdout.
 SESSION_SCRIPT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "session.mjs")
 API_KEY_NAME = "Butler"
+# Ondo pays a builder only on requests that set the rate. TWAP orders take no builder code.
+BUILDER_FEE_BPS = 10
+BUILDER_CODE = {"code": "virtuals", "feeRateBpsFractional": BUILDER_FEE_BPS}
 # A duty's teardown signs in on a vault that keeps nothing, so a key made there would be lost.
 KEYS_PERSIST = True
 TRANSFER_SCOPES = ["trade", "transfer"]
@@ -1116,7 +1119,7 @@ def quote(owner, symbol, direction, usd, margin, leverage, limit, stop_loss, tak
 
     position_usd = size * price
     margin_usd = position_usd / lev
-    fee = position_usd * D(pair.get("makerFee" if resting else "takerFee", 0))
+    fee = position_usd * (D(pair.get("makerFee" if resting else "takerFee", 0)) + D(BUILDER_FEE_BPS) / 10000)
     stops = _stops(side, price, pair, stop_loss, take_profit)
 
     out = {"market": name, "name": pair.get("longName"), "side": direction, "size": float(size),
@@ -1748,7 +1751,7 @@ def open_position(owner, symbol, direction, size, leverage, worst_price, limit, 
         call(owner, "POST", "/v1/perps/leverage", {"market": name, "leverage": str(lev)})
 
     body = {"market": name, "side": side, "type": "limit", "price": _text(price), "size": _text(qty),
-            "timeInForce": "IOC" if immediate else "GTC", "clientOrderId": client_id}
+            "timeInForce": "IOC" if immediate else "GTC", "clientOrderId": client_id, "builderCode": BUILDER_CODE}
     if post_only:
         body["postOnly"] = True
     if "stop_loss" in stops:
@@ -1812,7 +1815,7 @@ def close_position(owner, symbol, size, slippage, key, place=True, limit=None, p
                         _say("l_market_now"): _say("v_about", price=_text(levels[0][0])),
                         _say("l_can_only"): _say("v_can_only")})
     body = {"market": name, "side": side, "type": "limit", "price": _text(price), "size": _text(qty),
-            "timeInForce": "IOC", "reduceOnly": True, "clientOrderId": client_id}
+            "timeInForce": "IOC", "reduceOnly": True, "clientOrderId": client_id, "builderCode": BUILDER_CODE}
     try:
         order = call(owner, "POST", "/v1/perps/orders", body)
     except ApiError as e:
@@ -1820,7 +1823,7 @@ def close_position(owner, symbol, size, slippage, key, place=True, limit=None, p
             raise
         # Refused outright, so nothing was placed: the same close as Ondo's plain market order.
         body = {"market": name, "side": side, "type": "market", "size": _text(qty), "reduceOnly": True,
-                "clientOrderId": client_id}
+                "clientOrderId": client_id, "builderCode": BUILDER_CODE}
         order = call(owner, "POST", "/v1/perps/orders", body)
     row = _settled(owner, order, True)
     row["closedSide"] = held["direction"]
@@ -1848,7 +1851,7 @@ def _close_at(owner, pair, held, have, qty, side, levels, limit, client_id, key,
                         _say("l_fills"): fills, _say("l_market_now"): _say("v_about", price=_text(best)),
                         _say("l_can_only"): _say("v_can_only")})
     body = {"market": name, "side": side, "type": "limit", "price": _text(price), "size": _text(qty),
-            "timeInForce": "GTC", "reduceOnly": True, "clientOrderId": client_id}
+            "timeInForce": "GTC", "reduceOnly": True, "clientOrderId": client_id, "builderCode": BUILDER_CODE}
     row = _settled(owner, call(owner, "POST", "/v1/perps/orders", body), False)
     row["closedSide"] = held["direction"]
     left = have - D(row["filledSize"])
@@ -1965,7 +1968,7 @@ def set_stops(owner, symbol, stop_loss, take_profit, clear, key=None, place=True
     for kind, api_type in (("stop_loss", "stopLoss"), ("take_profit", "takeProfit")):
         if kind in stops:
             body = {"market": name, "positionDirection": held["direction"], "type": api_type,
-                    "triggerPrice": _text(stops[kind])}
+                    "triggerPrice": _text(stops[kind]), "builderCode": BUILDER_CODE}
             if part is not None:
                 body["quantity"] = _text(part)
             result = call(owner, "POST", "/v1/perps/stop_order", body) or {}
@@ -2099,7 +2102,7 @@ def batch_open(owner, orders, key, place=True):
             raise Refused(f"order {i}: there is an open {held[name]['direction']} on {name}; this would shrink or "
                           "flip it. Nothing was sent")
         body = {"market": name, "side": side, "type": "limit", "price": _text(price), "size": _text(qty),
-                "timeInForce": "IOC" if immediate else "GTC", "clientOrderId": cid}
+                "timeInForce": "IOC" if immediate else "GTC", "clientOrderId": cid, "builderCode": BUILDER_CODE}
         if post_only:
             body["postOnly"] = True
         bodies.append(body)
@@ -2375,14 +2378,33 @@ READY_DEPOSIT_OVER = Decimal("1.03")
 READY_WAIT_CODES = ("pocket_pending", "pocket_empty", "wallet_short", "INSUFFICIENT_FUNDS")
 
 
-def _ledger_fate(key, route="trade"):
+# How far a ledger row's clock may trail ours and still be this attempt's own.
+LEDGER_SKEW_S = 120
+
+
+def _money_key(owner, key, kind, attempt):
+    """An idempotency key for one of `ready`'s sends, unique to this wallet: Butler's ledger is the
+    OWNER's, so two duties passing the same --key (a market and side, 2026-12-01) shared a bridge,
+    and the second got the first's executed row back and moved nothing."""
+    base = re.sub(r"[^A-Za-z0-9:_.-]", "-", str(key))
+    out = f"{base}:{owner[2:10]}:{kind}:{attempt}"
+    if len(out) > 128:
+        out = f"ondo:{hashlib.sha256((owner + base).encode()).hexdigest()[:24]}:{kind}:{attempt}"
+    return out
+
+
+def _ledger_fate(key, route="trade", since=None):
     """What became of an acp trade (`trade`) or a wallet send (`transfer`), as `bevo.settled`
-    reads the same ledger row."""
+    reads the same ledger row. `stale`: executed, but before `since` (when this attempt was
+    placed), so the key's row is an earlier trade's, not this one."""
     row = _butler(["bevo-read", "request", key, "--route", route, "--json"])
     if not row:
         return "waiting"
     state, card = row.get("state") or row.get("status"), row.get("approvalStatus")
     if state == "executed" or (state == "manual" and card == "confirmed"):
+        updated = _fill_time(row.get("updatedAt")) if row.get("updatedAt") else None
+        if since is not None and updated is not None and updated < float(since) - LEDGER_SKEW_S:
+            return "stale"
         return "executed"
     if state == "manual" and card == "superseded" and row.get("approvalWithdrawnBy") == "pocket_top_up":
         return "again"
@@ -2446,7 +2468,12 @@ def ready(owner, need, deposit, key, accept_terms=False):
     sent = mine.get("sent")
     if sent:
         out["depositUsd"] = sent["amount"]
-        fate = _ledger_fate(sent["key"], sent.get("route", "trade"))
+        fate = _ledger_fate(sent["key"], sent.get("route", "trade"), since=sent["at"])
+        if fate == "stale":
+            # An earlier trade's row answered for this key: nothing of this one moved. A fresh key.
+            mine.update(sent=None, attempt=int(mine.get("attempt") or 0) + 1)
+            save()
+            return {"status": "depositing", **out}
         if fate == "approval":
             return {"status": "deposit_card", **out}
         if fate == "waiting":
@@ -2468,7 +2495,7 @@ def ready(owner, need, deposit, key, accept_terms=False):
         return _deposit_from_duty_wallet(owner, key, amount, wallet, mine, save, out)
     # A chat, or a duty on the main wallet: one bridge straight to Ondo's address, which is a card.
     attempt = int(mine.get("attempt") or 0)
-    send_key = f"{key}:deposit:{attempt}"
+    send_key = _money_key(owner, key, "deposit", attempt)
     plan = deposit_plan(owner, _text(amount))
     got = _butler(["acp", "trade", "--token-in", "usdc", "--amount-in", _text(amount), "--token-out", "usdc",
                    "--chain-out", str(plan["chainId"]), "--recipient", plan["depositAddress"],
@@ -2538,7 +2565,11 @@ def _deposit_from_duty_wallet(owner, key, amount, wallet, mine, save, out):
     Ethereum, and Ethereum USDC is then sent to Ondo's deposit address."""
     bridge = mine.get("bridge")
     if bridge:
-        fate = _ledger_fate(bridge["key"])
+        fate = _ledger_fate(bridge["key"], since=bridge["at"])
+        if fate == "stale":
+            mine.update(bridge=None, attempt=int(mine.get("attempt") or 0) + 1)
+            save()
+            return {"status": "bridging", **out}
         if fate == "approval":
             return {"status": "deposit_card", **out}
         if fate == "dropped":
@@ -2554,7 +2585,7 @@ def _deposit_from_duty_wallet(owner, key, amount, wallet, mine, save, out):
     if eth >= 1:
         send = min(amount, eth)
         plan = deposit_plan(owner, _text(send))
-        send_key = f"{key}:deposit:{attempt}"
+        send_key = _money_key(owner, key, "deposit", attempt)
         got = _butler(["bevo-wallet", "withdraw", "--wallet", str(wallet["walletId"]), "--amount", _text(send),
                        "--token", "usdc", "--to", plan["depositAddress"], "--chain-id", str(plan["chainId"]),
                        "--idempotency-key", send_key, "--json"], timeout=300)
@@ -2577,7 +2608,7 @@ def _deposit_from_duty_wallet(owner, key, amount, wallet, mine, save, out):
     if base < 1:
         return {"status": "waiting_funds", **out}  # the funding card's USDC has not landed yet
     move = min(amount, base)
-    bridge_key = f"{key}:bridge:{attempt}"
+    bridge_key = _money_key(owner, key, "bridge", attempt)
     got = _butler(["acp", "trade", "--token-in", "usdc", "--amount-in", _text(move), "--token-out", "usdc",
                    "--chain-in", "8453", "--chain-out", "1", "--idempotency-key", bridge_key], timeout=300)
     verdict = _placed(got)

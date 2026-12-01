@@ -2,10 +2,19 @@
 
 ## Unreleased
 
+- Every order, batch order, close and stop carries Virtuals' Ondo builder code:
+  `"builderCode": {"code": "virtuals", "feeRateBpsFractional": 10}`, a 10 bps (0.10%) fee on each
+  fill that Ondo pays to Virtuals. A quote's `fee_usd`, and the margin check behind it, include it.
+  A TWAP carries none, because Ondo takes no builder code on one.
 - Session-only calls (adding the withdrawal address) also carry the API key's headers. From
   Butler's servers Cloudflare challenges them on the session alone, and Ondo refuses a key alone
   there; with both, Ondo authenticates by the session (checked from staging, 2026-12-01). A duty
   whose sign-in could not add its address deposited anyway, and its delete could never withdraw.
+- `ready`'s own keys (the bridge, the send, the deposit) carry the wallet, and an executed ledger
+  row older than the attempt is taken as an earlier trade's and placed again under a new key. Two
+  duties passing the same `--key` (a market and side) shared one bridge on staging (2026-12-01):
+  the second got the first's executed row back, moved nothing and read `bridging` for good.
+  `references/duty.md` now says `<duty>` in a key is the duty's id, `bevo.SERVICE_ID`.
 - `ready` makes the wallet its account's withdrawal address before anything else it answers,
   funded or not, once per key: a duty's wallet signs that by itself only while the duty runs, and a
   duty being deleted asks the owner instead.
