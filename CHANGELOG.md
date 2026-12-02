@@ -6,6 +6,10 @@
   `"builderCode": {"code": "virtuals", "feeRateBpsFractional": 10}`, a 10 bps (0.10%) fee on each
   fill that Ondo pays to Virtuals. A quote's `fee_usd`, and the margin check behind it, include it.
   A TWAP carries none, because Ondo takes no builder code on one.
+- `SKILL.md` lists both duty templates in `metadata.butler.templates`, so a link install
+  (virtuals-agent #639) brings them with the skill, at the skill's version
+  (`ondo-trade@<version>`, `ondo-delta-neutral@<version>`). Their `recipe.json` no longer carries
+  its own `version`.
 - New duty template `templates/ondo-delta-neutral`: holds BTC or ETH on Ondo and the same size
   the other way on Hyperliquid, from the duty's own wallet with `"autoExecute": true`, for Ondo's
   rewards. Each tick it reads both accounts and makes Hyperliquid match Ondo (`acp trade` through
@@ -15,9 +19,8 @@
   or once the price has moved 1 / (2 x `LEVERAGE`) from where it opened. Once a side is open it
   never ends itself with one still open. `WEEKLY_VOLUME_USD` (off by default) rests one order at
   the top of Ondo's book, working the Ondo side between 80% and 100% of the hedge. It does not
-  withdraw: deleting the duty closes both venues out. It goes live only once listed in the hub's
-  `templates.json`, and it needs `bevo.orders` (virtuals-agent #624, on `dev` only as of
-  2026-12-01), which the hub's replay stub does not have yet. Not yet run against the live
+  withdraw: deleting the duty closes both venues out. It needs `bevo.orders` (virtuals-agent #624,
+  on `dev` only as of 2026-12-01), which the hub's replay stub does not have yet. Not yet run against the live
   venues. Tests: `tests/test_template_ondo_delta_neutral.py`.
 - Session-only calls (adding the withdrawal address) also carry the API key's headers. From
   Butler's servers Cloudflare challenges them on the session alone, and Ondo refuses a key alone

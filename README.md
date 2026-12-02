@@ -300,11 +300,11 @@ new detail goes into a reference file.
 2. Merge to `main` and tag `vX.Y.Z`. A published `name@version` is immutable.
 3. In `butler-skills`, add or move the `ondoperps-xyz` row in `skills.json` to the tag
    (listing is maintainer-only).
-4. Each duty template (`ondo-trade`, `ondo-delta-neutral`) is listed apart, in `butler-skills`'
-   `templates.json` (`"path": "templates/<its id>"`, the same tag). Until it is,
-   `recipe_search` does not find it and a duty is written as code (`references/duty.md`), so a
-   template is off for every owner until its row is added. Bump `version` in its `recipe.json`
-   whenever its files change: a published version is immutable.
+4. The duty templates (`ondo-trade`, `ondo-delta-neutral`) are listed in `SKILL.md`'s
+   `metadata.butler.templates` and come with the skill: a link install, or butler-skills'
+   index row for the skill, files them at the skill's version (`ondo-trade@<SKILL.md version>`).
+   Their `recipe.json` carries no `version`; bumping the skill's `version` is what publishes a
+   changed template.
 
 ## Layout
 

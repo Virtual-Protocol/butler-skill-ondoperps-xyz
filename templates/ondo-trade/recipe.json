@@ -1,6 +1,5 @@
 {
   "id": "ondo-trade",
-  "version": 2,
   "description": "Trade one Ondo Perps market: open now or once the price passes a level, let Ondo close it at a target or stop (or after a set time), and repeat up to a set number of trades.",
   "keywords": [
     "buy below",

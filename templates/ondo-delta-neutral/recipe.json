@@ -1,6 +1,5 @@
 {
   "id": "ondo-delta-neutral",
-  "version": 1,
   "description": "Farm Ondo Perps rewards without a price bet: hold BTC or ETH on Ondo and the same size the other way on Hyperliquid, from the duty's own wallet, with optional resting orders for volume.",
   "keywords": [
     "delta neutral",
