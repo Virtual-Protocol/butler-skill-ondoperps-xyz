@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- The Platforms row shows Ondo's logo: `assets/icon.svg` (Ondo's mark on an opaque white tile,
+  so it reads on the app's dark circle), declared as the portfolio's `icon`. The Butler never
+  installs it; the app loads it from this public repo.
 - `withdrawals` refreshes the owner's Platforms row (`bevo-platforms sync`, in the background)
   the first time it sees a withdrawal finish at Ondo (`complete`, `failed` or `cancelled`). The
   refresh at `confirm` runs while Ondo still has the withdrawal pending, so until now the row
