@@ -4,8 +4,10 @@ A duty trades Ondo from its own wallet, with an Ondo account of its own, and run
 helper commands as a chat. Read this before filing one. One position opened and closed at a
 target or stop (opened now or once a price is reached, up to N times, closed by a time too) is
 the `ondo-trade` template (`SKILL.md`, Duty usage), with no code to write;
-everything below about the owner's yes and filing still applies to it. Anything else: write
-the program the way the duty-code skill shows.
+everything below about the owner's yes and filing still applies to it. BTC or ETH held here
+and hedged the other way on Hyperliquid, for Ondo's rewards, is the `ondo-delta-neutral`
+template, filed the same way. Anything else: write the program the way the duty-code skill
+shows.
 
 ## Before filing: the owner's yes
 
