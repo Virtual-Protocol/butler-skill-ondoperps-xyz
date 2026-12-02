@@ -207,8 +207,8 @@ When the duty's job is done, in its own session and before it completes:
 
 1. `cancel` for each market with a resting order.
 2. `close` for each open position.
-3. `account` for `withdrawableUsd` and `withdrawalFeeUsd`, then `withdraw` for what that
-   leaves. It lands in the duty's wallet on Ethereum; read `withdrawals` until `complete`.
+3. `withdraw --all`: everything withdrawable, to the last USDC unit, less Ondo's
+   fee on top. It lands in the duty's wallet on Ethereum; read `withdrawals` until `complete`.
 4. Bring everything the duty's wallet holds home to the owner's main wallet, in one card:
    `SKILL.md` step 8's `bevo-wallet withdraw --wallet <label> --all` line. `<label>` is this duty's wallet in `bevo-wallet list` (its `boundDutyId` is this
    duty; its `address` is the helper's `wallet`). Butler reads the wallet's balances fresh

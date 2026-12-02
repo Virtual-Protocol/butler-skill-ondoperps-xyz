@@ -93,6 +93,7 @@ the helper says which is waiting:
 - At most `withdrawableUsd`. Asked for more: say what can be withdrawn and why the rest
   cannot (it backs open positions, or it is profit not yet realised), and ask.
 - Ondo takes `withdrawalFeeUsd` on top of the amount, so at most `withdrawableUsd` less the fee can go; say so before filing.
+  For "all of it", `withdraw --all` (in place of `--amount`) asks for exactly that, to USDC's 6 decimals, so nothing is left behind.
   On a small amount the fee is most of the cost: $1 out with a $1 fee takes $2 from the
   balance. Say the total when the fee is a large share.
 - `status` is `pending` until Ondo sends it, then `complete`; `withdrawals` shows each one.

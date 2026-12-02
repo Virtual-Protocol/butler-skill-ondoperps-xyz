@@ -186,6 +186,13 @@ class WithdrawTest(VenueTest):
         self.assertEqual([r["key"] for r in got["moved"]], ["NVDA-USD.P"])
         self.assertEqual([(r["key"], r["valueUsd"]) for r in got["pending"]], [("cash", 249.0)])
 
+    def test_the_cash_goes_to_the_last_usdc_unit_and_leaves_no_dust(self):
+        self.account()
+        self.cash("9.825888")
+        _, got = self.cli("withdraw", "--cash")
+        self.assertEqual(self.fake.posts("/v1/withdraw")[0][2]["amount"], "8.825888")
+        self.assertEqual([(r["key"], r["valueUsd"]) for r in got["pending"]], [("cash", 8.825888)])
+
     def test_a_teardown_with_no_key_that_can_withdraw_does_nothing_at_ondo(self):
         # A teardown cannot keep a new key, and nothing is done at Ondo on the session.
         self.account(apiKey={"keyId": "old", "secret": "s"})

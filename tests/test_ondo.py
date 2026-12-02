@@ -1904,6 +1904,22 @@ class MoneyTest(OndoTest):
         self.assertEqual(self.ondo.withdraw(OWNER, "50", None, "k:withdraw")["status"], "pending")
         self.assertEqual(self.withdraw_auth()[-1], ("/v1/withdraw", "api-key"))
 
+    def test_all_withdraws_everything_less_the_fee_to_the_last_usdc_unit(self):
+        self.signed_in()
+        self.in_book()
+        self.fake.balance["withdrawableMargin"] = "9.825888"
+        card = self.ondo.withdraw(OWNER, None, None, "k:withdraw", False)
+        self.assertIn("8.825888", json.dumps(card))
+        self.fake.balance["withdrawableMargin"] = "20"
+        self.assertEqual(self.ondo.withdraw(OWNER, None, None, "k:withdraw2")["amountUsd"], 19)
+        self.assertEqual(self.fake.posts("/v1/withdraw")[0][2]["amount"], "19")
+        self.fake.balance["withdrawableMargin"] = "0.6"
+        self.assertIn("nothing can be withdrawn", self.refused(self.ondo.withdraw, OWNER, None, None, "k:withdraw3"))
+        for argv in ((), ("--amount", "5", "--all")):
+            self.assertIn("exactly one", self.refused(self.run_cli, "withdraw", *argv, "--key", "k:withdraw4"))
+        self.fake.balance["withdrawableMargin"] = "9.825888"
+        self.assertIn("8.825888", json.dumps(self.run_cli("withdraw", "--all", "--key", "k:withdraw5")))
+
     def test_the_same_key_never_withdraws_twice(self):
         self.signed_in()
         self.in_book()
@@ -1913,10 +1929,11 @@ class MoneyTest(OndoTest):
 
     def test_more_than_is_withdrawable_or_a_message_naming_another_address_sends_nothing(self):
         self.signed_in()
-        self.assertIn("at most $999.00", self.refused(self.ondo.withdraw, OWNER, "1500", None, "k:withdraw"))
+        self.assertIn("at most 999 USDC", self.refused(self.ondo.withdraw, OWNER, "1500", None, "k:withdraw"))
         # Ondo's fee is on top: the whole balance cannot go, and a balance is never rounded up.
         self.fake.balance["withdrawableMargin"] = "9.825888"
-        self.assertIn("at most $8.82", self.refused(self.ondo.withdraw, OWNER, "8.83", None, "k:withdraw"))
+        self.assertIn("at most 8.825888 USDC", self.refused(self.ondo.withdraw, OWNER, "8.83", None, "k:withdraw"))
+        self.assertIn("6 decimals", self.refused(self.ondo.withdraw, OWNER, "8.8258881", None, "k:withdraw"))
         self.fake.balance["availableMargin"] = "9.825888"
         self.assertEqual(self.ondo.account(OWNER)["withdrawableUsd"], 8.82 + 1)
         self.fake.balance.update(withdrawableMargin="1000", availableMargin="1000")
