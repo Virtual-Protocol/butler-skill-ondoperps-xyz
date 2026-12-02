@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+- `withdrawals` refreshes the owner's Platforms row (`bevo-platforms sync`, in the background)
+  the first time it sees a withdrawal finish at Ondo (`complete`, `failed` or `cancelled`). The
+  refresh at `confirm` runs while Ondo still has the withdrawal pending, so until now the row
+  only caught up at the hourly sync. Finished withdrawals already seen are kept per wallet in
+  `withdrawals-seen.json` in the helper's home; a wallet's first read with nothing filed here
+  only records them, so old withdrawals refresh nothing. Only the last 30 days of withdrawals are
+  compared and kept.
+- `withdrawals` sorts by `time`, newest first, before taking 20. Ondo's list is the account's whole
+  history in no documented order, so "the newest 20" was whatever came first.
+- `ready.json` and `withdrawals-seen.json` drop an entry not used for 90 days, so a container that
+  runs one duty after another no longer keeps every wallet's entry for good. `ready` refreshes its
+  entry at most once a day while a duty keeps calling it: a ready duty otherwise writes nothing,
+  and losing its entry would turn a later `short` into a second deposit. Entries written before
+  this change are stamped on first sight, not dropped.
 - `ready`'s bridge from Base to Ethereum names the duty's wallet (`acp trade --wallet <walletId>`),
   as the send to Ondo after it already did. With none, acp trade spent from whichever wallet it took
   as active, not the one the funding card paid. A bridge that answers nothing at all three ticks

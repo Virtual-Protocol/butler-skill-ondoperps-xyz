@@ -20,7 +20,7 @@ import test_ondo as rig  # noqa: E402
 DUTY_KEY = 0xD07
 DUTY = rig.dev.address_of(DUTY_KEY)
 PATCHED = ("_http", "_vault", "_butler", "IN_DUTY", "KEYS_PERSIST", "SCRATCH_DIR", "HOME", "LOGIN_PENDING_FILE",
-           "ADDRESS_PENDING_FILE", "MARKETS_FILE", "LOCK_FILE", "RATE_FILE")
+           "ADDRESS_PENDING_FILE", "MARKETS_FILE", "LOCK_FILE", "RATE_FILE", "WITHDRAWALS_FILE")
 
 
 class Exchange(rig.FakeOndo):
@@ -52,7 +52,8 @@ class VenueTest(unittest.TestCase):
         sleep = ondo.time.sleep
         self.addCleanup(lambda: setattr(ondo.time, "sleep", sleep))
         ondo.time.sleep = lambda s: None
-        for name in ("LOGIN_PENDING_FILE", "ADDRESS_PENDING_FILE", "MARKETS_FILE", "LOCK_FILE", "RATE_FILE"):
+        for name in ("LOGIN_PENDING_FILE", "ADDRESS_PENDING_FILE", "MARKETS_FILE", "LOCK_FILE", "RATE_FILE",
+                     "WITHDRAWALS_FILE"):
             setattr(ondo, name, os.path.join(self.tmp.name, os.path.basename(getattr(ondo, name))))
         ondo.HOME = ondo.SCRATCH_DIR = self.tmp.name
         ondo._SESSIONS.clear()
