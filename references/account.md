@@ -96,7 +96,8 @@ the helper says which is waiting:
   On a small amount the fee is most of the cost: $1 out with a $1 fee takes $2 from the
   balance. Say the total when the fee is a large share.
 - `status` is `pending` until Ondo sends it, then `complete`; `withdrawals` shows each one.
-  A `failed` or `cancelled` one moved nothing.
+  A `failed` or `cancelled` one moved nothing. The first `withdrawals` read that sees one
+  finish refreshes the owner's Platforms row; nothing else needs doing for it.
 - Ondo pays USDC out only on Ethereum here: never on Base, not on Solana (Ondo has USDC
   withdrawals there switched off), and not on Arbitrum (in Ondo's docs, not its API). It
   lands in the owner's wallet on Ethereum, and once `withdrawals` shows it `complete`

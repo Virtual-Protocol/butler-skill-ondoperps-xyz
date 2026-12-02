@@ -69,6 +69,7 @@ class FakeOndo:
         self.reduce_only_refuses_ioc = False
         self.signer = None
         self.withdrawals = {}
+        self.withdrawal_rows = []
         self.twaps = []
         self.stop_bodies = []
         self.twap_stopped = False
@@ -231,10 +232,16 @@ class FakeOndo:
                                                "depositDestination": body["deposit_destination"]})
             return {"address": address, "chain": "avax-c-chain", "accountId": body["deposit_destination"]["id"],
                     "symbol": "USDC"}
+        if path == "/v1/wallet/withdrawals":
+            return self.withdrawal_rows
         if path == "/v1/wallet/deposit_address/list":
             return [r for r in self.deposit_addresses if r["coin"] in body["coins"]
                     and r["network"] == body.get("network", r["network"])]
         raise AssertionError(f"unexpected request {method} {path}")
+
+
+def iso(ago_s):
+    return datetime.datetime.fromtimestamp(time.time() - ago_s, datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 class OndoTest(unittest.TestCase):
@@ -773,6 +780,20 @@ class ForDutiesTest(OndoTest):
         keys = [t[t.index("--idempotency-key") + 1] for t in self.butler.trades]
         self.assertEqual(keys, [first, self.mk("d1:setup", "bridge", 1)])
 
+    def test_ready_keeps_a_running_duty_s_entry_and_drops_ones_unused_for_90_days(self):
+        now = time.time()
+        stale = {"sent": {"key": "k", "amount": 5, "at": 1}, "at": now - 91 * 86400}
+        legacy = {"withdrawalAddress": True}
+        ours = {"withdrawalAddress": True, "at": now - 2 * 86400}
+        slot = f"{OWNER}:d1:setup"
+        pathlib.Path(self.ondo.READY_FILE).write_text(json.dumps({"0xold:k": stale, "0xlegacy:k": legacy, slot: ours}))
+        self.assertEqual(self.ready()["status"], "ready")
+        book = json.loads(pathlib.Path(self.ondo.READY_FILE).read_text())
+        self.assertEqual(sorted(book), sorted(["0xlegacy:k", slot]))
+        self.assertGreaterEqual(book["0xlegacy:k"]["at"], now)
+        self.assertGreaterEqual(book[slot]["at"], now)  # touched though nothing else changed
+        self.assertTrue(book[slot]["withdrawalAddress"])
+
     def test_platforms_are_refreshed_after_a_change_and_after_a_credit_never_after_a_replay(self):
         spawned = []
         self.ondo._spawn = spawned.append
@@ -919,6 +940,68 @@ class DutyTest(OndoTest):
         self.assertEqual(signed, [["acp", "wallet", "sign-message"], ["acp", "wallet", "sign-message"],
                                   ["bevo-wallet", "sign-typed-data", "--data"],
                                   ["bevo-wallet", "sign-typed-data", "--data"]])
+
+    def test_platforms_are_refreshed_once_when_a_filed_withdrawal_finishes(self):
+        spawned = []
+        self.ondo._spawn = spawned.append
+        sync = ["bevo-platforms", "sync", "--venue", self.ondo.HUB_NAME, "--wallet", self.ondo.checksum(OWNER)]
+        self.ondo.main(["login", "--accept-terms"])
+        self.ondo.main(["withdraw", "--amount", "50", "--key", "k:withdraw"])
+        self.assertEqual(spawned, [sync])  # at `confirm`, while Ondo still has it pending
+        row = {"withdrawal_id": "w1", "size": "50", "coin": "USDC", "status": "pending", "time": iso(0)}
+        self.fake.withdrawal_rows = [row]
+        self.ondo.main(["withdrawals"])
+        self.assertEqual(len(spawned), 1)
+        row["status"] = "complete"
+        self.assertEqual(self.ondo.main(["withdrawals"])["withdrawals"][0]["status"], "complete")
+        self.assertEqual(spawned, [sync, sync])
+        self.ondo.main(["withdrawals"])
+        self.assertEqual(len(spawned), 2)
+
+    def test_the_first_withdrawals_read_of_a_wallet_refreshes_nothing_for_old_withdrawals(self):
+        spawned = []
+        self.ondo._spawn = spawned.append
+        self.ondo.main(["login", "--accept-terms"])
+        self.fake.withdrawal_rows = [{"withdrawal_id": "old", "size": "5", "status": "complete", "time": iso(2 * 86400)}]
+        self.ondo.main(["withdrawals"])
+        self.ondo.main(["withdrawals"])
+        self.assertEqual(spawned, [])
+        # Ondo's live answer spells it WITHDRAWAL_PENDING / WITHDRAWAL_SUCCESS (2026-11-30); its docs say failure.
+        self.fake.withdrawal_rows.append({"withdrawal_id": "new", "size": "7", "status": "WITHDRAWAL_PENDING", "time": iso(0)})
+        self.ondo.main(["withdrawals"])
+        self.fake.withdrawal_rows[1]["status"] = "WITHDRAWAL_SUCCESS"
+        self.ondo.main(["withdrawals"])
+        self.assertEqual(len(spawned), 1)
+        self.fake.withdrawal_rows.append({"withdrawal_id": "bad", "size": "9", "status": "pending", "time": iso(60)})
+        self.ondo.main(["withdrawals"])
+        self.fake.withdrawal_rows[2]["status"] = "failure"
+        self.ondo.main(["withdrawals"])
+        self.assertEqual(len(spawned), 2)
+
+    def test_withdrawals_are_newest_first_and_only_the_last_30_days_are_kept(self):
+        spawned = []
+        self.ondo._spawn = spawned.append
+        self.ondo.main(["login", "--accept-terms"])
+        self.ondo._expect_withdrawal(OWNER)
+        self.fake.withdrawal_rows = [{"withdrawal_id": f"w{d}", "size": "1", "status": "complete", "time": iso(d * 86400)}
+                                     for d in (40, 0, 31, 5)]
+        got = self.ondo.main(["withdrawals"])
+        self.assertEqual([w["withdrawalId"] for w in got["withdrawals"]], ["w0", "w5", "w31", "w40"])
+        self.assertEqual(len(spawned), 1)
+        seen = json.loads(pathlib.Path(self.ondo.WITHDRAWALS_FILE).read_text())[OWNER]["seen"]
+        self.assertEqual(seen, ["w0", "w5"])
+        self.ondo.main(["withdrawals"])
+        self.assertEqual(len(spawned), 1)  # the old ones, never kept, are not new each read
+
+    def test_state_files_drop_wallets_unused_for_90_days_and_stamp_older_entries(self):
+        now = time.time()
+        old, legacy = {"seen": ["x"], "at": now - 91 * 86400}, {"seen": ["y"]}
+        pathlib.Path(self.ondo.WITHDRAWALS_FILE).write_text(json.dumps({"0xold": old, "0xlegacy": legacy}))
+        self.ondo.main(["login", "--accept-terms"])
+        self.ondo.main(["withdrawals"])
+        book = json.loads(pathlib.Path(self.ondo.WITHDRAWALS_FILE).read_text())
+        self.assertEqual(sorted(book), sorted(["0xlegacy", OWNER]))
+        self.assertGreaterEqual(book["0xlegacy"]["at"], now)
 
     def test_a_duty_adds_its_withdrawal_address_at_sign_in_so_no_withdrawal_needs_the_session(self):
         self.ondo.main(["login", "--accept-terms"])

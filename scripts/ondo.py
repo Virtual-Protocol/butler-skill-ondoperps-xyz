@@ -45,6 +45,7 @@ MARKETS_FILE = os.path.join(HOME, "markets.json")
 LOCK_FILE = os.path.join(HOME, ".lock")
 RATE_FILE = os.path.join(HOME, ".rate")
 READY_FILE = os.path.join(HOME, "ready.json")
+WITHDRAWALS_FILE = os.path.join(HOME, "withdrawals-seen.json")
 
 # Ondo's documented default for REST endpoints without their own limit is 10 a second (burst 60);
 # this stays well under it, and a read that meets a 429 backs off (`_retry_read`).
@@ -273,6 +274,25 @@ def _read_json(path):
             return json.load(f)
     except (OSError, ValueError):
         return None
+
+
+# ready.json and withdrawals-seen.json keep one entry per wallet (and key) for good otherwise: a
+# container runs a duty after another, each on its own wallet.
+STATE_KEEP_S = 90 * 86400
+STATE_TOUCH_S = 86400
+
+
+def _prune_stale(book, now):
+    """Drop entries not used for STATE_KEEP_S. One written before entries carried `at` is
+    stamped now, not dropped: it may be a running duty's."""
+    for slot in list(book):
+        entry = book[slot]
+        if not isinstance(entry, dict):
+            del book[slot]
+        elif entry.get("at") is None:
+            entry["at"] = now
+        elif now - float(entry["at"]) > STATE_KEEP_S:
+            del book[slot]
 
 
 def _write_private(path, obj):
@@ -2441,8 +2461,16 @@ def ready(owner, need, deposit, key, accept_terms=False):
     mine = book.get(slot) or {}
 
     def save():
+        now = time.time()
+        mine["at"] = now
+        _prune_stale(book, now)
         book[slot] = mine
         _write_private(READY_FILE, book)
+
+    # A ready duty writes nothing else for weeks; its entry must not age out under it, or a dip
+    # below --need would deposit again instead of answering `short`.
+    if time.time() - float(mine.get("at") or 0) > STATE_TOUCH_S:
+        save()
 
     # The wallet is its account's withdrawal address before anything else, funded or not: it signs
     # that by itself only while its duty runs (a duty being deleted asks the owner), and nothing may
@@ -2803,6 +2831,7 @@ def withdraw(owner, amount, network, key, place=True):
                           (f", cooldown {wait}s" if wait else "") + "): a newly added address can have to wait. "
                           "Nothing was withdrawn; run the same `confirm` again later")
         raise
+    _expect_withdrawal(owner)
     return {"withdrawalId": got.get("withdrawal_id"), "status": got.get("withdrawal_status"), "amountUsd": float(usdc),
             "feeUsd": _f(acct.get("withdrawalFeeUSD")), "to": checksum(owner), "network": net,
             "chainId": CHAIN_IDS[net], "txid": got.get("hash"),
@@ -2825,7 +2854,61 @@ def withdrawals(owner):
              "time": w.get("time"),
              "chainId": w.get("chainId"), "to": w.get("address"), "feeUsd": _f(w.get("usdFee")), "txid": w.get("txid"),
              "withdrawalId": w.get("withdrawal_id")} for w in call(owner, "GET", "/v1/wallet/withdrawals") or []]
+    # Ondo's list is its whole history in no documented order: newest first is ours to do.
+    rows.sort(key=lambda r: _fill_time(r["time"]) or 0, reverse=True)
+    _refresh_on_finished_withdrawals(owner, rows)
     return {"count": len(rows), "withdrawals": rows[:20]}
+
+
+WITHDRAWAL_FINAL = ("complete", "failed", "cancelled")
+# Only withdrawals this recent are compared and kept: an older one has long finished.
+WITHDRAWAL_WINDOW_S = 30 * 86400
+
+
+def _withdrawal_row_key(row):
+    if row.get("withdrawalId"):
+        return str(row["withdrawalId"])
+    return f"{row.get('time')}:{row.get('amount')}:{str(row.get('to') or '').lower()}"
+
+
+def _withdrawals_seen(owner, update):
+    """Best effort, like the refresh it feeds: a file that cannot be written never fails the
+    withdrawal or the read, and the hourly sync still covers it."""
+    book = _read_json(WITHDRAWALS_FILE) or {}
+    now = time.time()
+    mine = book.get(owner)
+    _prune_stale(book, now)
+    book[owner] = {**update(mine), "at": now}
+    try:
+        _write_private(WITHDRAWALS_FILE, book)
+    except OSError:
+        pass
+
+
+def _expect_withdrawal(owner):
+    """A filed withdrawal makes the next `withdrawals` read compare, even on a wallet whose
+    finished withdrawals were never read before (that first read would otherwise only record them)."""
+    _withdrawals_seen(owner, lambda mine: mine if mine is not None else {"seen": []})
+
+
+def _refresh_on_finished_withdrawals(owner, rows):
+    """Refresh the Platforms row once when a withdrawal finishes at Ondo: the refresh at `confirm`
+    runs while it is still pending. The first read for a wallet with nothing filed here only
+    records what is already finished, so old withdrawals refresh nothing."""
+    since = time.time() - WITHDRAWAL_WINDOW_S
+    final = [_withdrawal_row_key(r) for r in rows if r["status"] in WITHDRAWAL_FINAL
+             and (_fill_time(r["time"]) or since) >= since]
+    fresh = []
+
+    def update(mine):
+        if mine is not None:
+            seen = set(mine.get("seen") or [])
+            fresh.extend(k for k in final if k not in seen)
+        return {"seen": final}
+
+    _withdrawals_seen(owner, update)
+    if fresh:
+        refresh_platforms(owner)
 
 
 # ---- command line ---------------------------------------------------------------
