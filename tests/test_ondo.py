@@ -1183,7 +1183,7 @@ class QuoteTest(OndoTest):
         self.assertTrue(q["tradeable"], q["reasons"])
         self.assertEqual((q["size"], q["position_usd"], q["margin_usd"]), (5.0, 500.0, 100.0))
         self.assertEqual(q["worst_price"], 100.5)
-        # Ondo's 5 bps taker fee plus our 10 bps builder fee on 500.
+        # Ondo's 5 bps taker fee plus our builder fee on 500: 50 bps over 5x, which is the 10 bps cap.
         self.assertEqual(q["fee_usd"], 0.75)
         self.assertEqual(q["account"], {"equityUsd": 1000.0, "availableUsd": 1000.0, "positions": []})
         # 1000 of equity behind 5 NVDA at 100: the position alone cannot be liquidated.
@@ -1197,6 +1197,8 @@ class QuoteTest(OndoTest):
         self.assertTrue(80 < q["liquidation_price_est"] < 100)
         self.assertIn("Ondo liquidates this position if NVDA falls to about", q["liquidation_line"])
         self.assertNotIn("gone", q["liquidation_line"])
+        # Past 5x the builder fee is 50 bps of the margin: 5 bps of the position, with Ondo's 5 bps.
+        self.assertEqual(q["fee_usd"], round(q["position_usd"] * 0.001, 4))
 
     def test_more_than_the_book_holds_inside_the_bound_is_refused(self):
         self.signed_in()
@@ -1256,6 +1258,14 @@ class OrderTest(OndoTest):
         self.assertEqual(self.fake.leverage, "5")
         self.assertEqual(out["outcome"], "filled")
 
+    def test_the_builder_fee_is_half_a_percent_of_the_margin_and_at_most_10_bps(self):
+        rates = {1: 10, 2: 10, 5: 10, 8: 6.3, 10: 5, 15: 3.3, 20: 2.5, 50: 1}
+        self.assertEqual({lev: self.ondo._builder_code(lev)["feeRateBpsFractional"] for lev in rates}, rates)
+        self.signed_in()
+        self.open(leverage="10")
+        self.assertEqual(self.fake.posts("/v1/perps/orders")[0][2]["builderCode"],
+                         {"code": "virtuals", "feeRateBpsFractional": 5})
+
     def test_the_same_key_never_places_a_second_order(self):
         self.signed_in()
         self.open()
@@ -1291,7 +1301,8 @@ class OrderTest(OndoTest):
         body = self.fake.posts("/v1/perps/orders")[0][2]
         self.assertEqual((body["side"], body["size"], body["reduceOnly"], body["timeInForce"]), ("sell", "5", True, "IOC"))
         self.assertEqual(body["price"], "99.4")
-        self.assertEqual(body["builderCode"], {"code": "virtuals", "feeRateBpsFractional": 10})
+        # Attributed to the builder code, with no rate: a close pays Ondo's fee alone.
+        self.assertEqual(body["builderCode"], {"code": "virtuals"})
         self.assertEqual(out["stillOpen"], 0)
 
     def test_a_close_ondo_will_not_take_as_ioc_goes_as_its_market_order(self):
@@ -1302,7 +1313,7 @@ class OrderTest(OndoTest):
         body = self.fake.posts("/v1/perps/orders")[-1][2]
         self.assertEqual((body["type"], body["side"], body["reduceOnly"]), ("market", "buy", True))
         self.assertNotIn("timeInForce", body)
-        self.assertEqual(body["builderCode"], {"code": "virtuals", "feeRateBpsFractional": 10})
+        self.assertEqual(body["builderCode"], {"code": "virtuals"})
 
 
 class ApprovalTest(OndoTest):
@@ -1434,7 +1445,7 @@ class MoreOrderTypesTest(OndoTest):
         sent = ("side", "price", "size", "timeInForce", "reduceOnly", "builderCode")
         self.assertEqual({k: self.body()[k] for k in sent},
                          {"side": "sell", "price": "103", "size": "5", "timeInForce": "GTC", "reduceOnly": True,
-                          "builderCode": {"code": "virtuals", "feeRateBpsFractional": 10}})
+                          "builderCode": {"code": "virtuals"}})
         self.assertEqual((out["outcome"], out["stillOpen"]), ("resting on the book", 5.0))
         self.assertIn("Give one", self.refused(self.run_cli, "close", "--market", "NVDA", "--limit", "103",
                                               "--slippage", "1", "--key", "k:tp2"))
@@ -1447,7 +1458,7 @@ class MoreOrderTypesTest(OndoTest):
             self.assertIn("closes 2 of it", json.load(f)["How it works"])
         self.approve(card, "k:part")
         self.assertEqual(self.fake.stop_bodies[-1]["quantity"], "2")
-        self.assertEqual(self.fake.stop_bodies[-1]["builderCode"], {"code": "virtuals", "feeRateBpsFractional": 10})
+        self.assertEqual(self.fake.stop_bodies[-1]["builderCode"], {"code": "virtuals"})
         self.assertIn("more than is held", self.refused(self.run_cli, "stops", "--market", "NVDA", "--stop-loss", "90",
                                                        "--quantity", "9", "--key", "k:part2"))
 

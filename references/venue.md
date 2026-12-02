@@ -57,8 +57,11 @@ weeks can pay a noticeable amount. A position's `fundingUsd` is the running tota
 
 A percentage of each fill's value, taken in USDC from the account, on the way in and
 again on the way out. An order that fills at once pays the taker rate; a resting limit
-order that someone else fills pays the lower maker rate. Each fill of an order or stop placed
-through this skill also pays Virtuals' 10 bps builder fee (not a TWAP's). `fee_usd` in the
+order that someone else fills pays the lower maker rate. An order that opens or adds through
+this skill also pays Virtuals' builder fee: 0.5% of the owner's own money in it, and never more
+than 0.10% of the position (so 0.10% up to 5x, 0.05% at 10x). A close, a stop set on an open
+position and a TWAP pay none; a stop loss or take profit set with the open is part of that order,
+and Ondo charges its close the open's builder rate. `fee_usd` in the
 quote (both fees) and `feeUsd` on the order are the figures to say. A USDC withdrawal has its own flat fee,
 `withdrawalFeeUsd`.
 

@@ -22,10 +22,17 @@
   running is now `deposit_failed` (why: acp trade answered nothing) instead of `bridging` for
   good; any answer starts the count again. Both seen on staging, 2026-12-01: a duty read
   `bridging` for twenty minutes and moved nothing.
-- Every order, batch order, close and stop carries Virtuals' Ondo builder code:
-  `"builderCode": {"code": "virtuals", "feeRateBpsFractional": 10}`, a 10 bps (0.10%) fee on each
-  fill that Ondo pays to Virtuals. A quote's `fee_usd`, and the margin check behind it, include it.
-  A TWAP carries none, because Ondo takes no builder code on one.
+- Every order, batch order, close and stop carries Virtuals' Ondo builder code (`virtuals`), so
+  the fill is attributed to it. An order that opens or adds also sets a fee rate,
+  `"builderCode": {"code": "virtuals", "feeRateBpsFractional": <rate>}`, which Ondo pays to
+  Virtuals on each fill. The rate is worked out as the trading bot does on Hyperliquid: 50 bps
+  over the position's leverage, at most 10 bps, to a tenth of a bp (10 bps up to 5x, 6.3 at 8x,
+  5 at 10x, 2.5 at 20x), so it is 0.5% of the owner's margin and never more than 0.10% of the
+  position. A quote's `fee_usd`, and the margin check behind it, include it. A close or a stop
+  set on an open position sends `{"code": "virtuals"}` with no rate, and pays no builder fee. A
+  stop loss or take profit sent with the open inherits that order's builder code, by Ondo's
+  API reference. A TWAP carries none, because Ondo takes no builder code on one. Not yet
+  measured on a live fill.
 - `SKILL.md` lists both duty templates in `metadata.butler.templates`, so a link install
   (virtuals-agent #639) brings them with the skill, at the skill's version
   (`ondo-trade@<version>`, `ondo-delta-neutral@<version>`). Their `recipe.json` no longer carries

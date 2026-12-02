@@ -34,7 +34,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from decimal import ROUND_CEILING, ROUND_FLOOR, Decimal, InvalidOperation
+from decimal import ROUND_CEILING, ROUND_FLOOR, ROUND_HALF_UP, Decimal, InvalidOperation
 
 API = "https://api.ondoperps.xyz"
 APP_HOST = "app.ondoperps.xyz"
@@ -56,9 +56,13 @@ RENEW_BEFORE = 300
 # The one script that reads the vault. It answers on a descriptor of ours, never on stdout.
 SESSION_SCRIPT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "session.mjs")
 API_KEY_NAME = "Butler"
-# Ondo pays a builder only on requests that set the rate. TWAP orders take no builder code.
-BUILDER_FEE_BPS = 10
-BUILDER_CODE = {"code": "virtuals", "feeRateBpsFractional": BUILDER_FEE_BPS}
+# Virtuals' builder fee, worked out as the trading bot does on Hyperliquid: PLATFORM_FEE_BPS of
+# the owner's margin, which is that over the leverage on the position, up to Ondo's cap, on an
+# order that opens or adds. A close or a stop carries the code with no rate: Ondo attributes the
+# fill and pays the builder nothing on a request that sets none. It takes no builder code on a TWAP.
+PLATFORM_FEE_BPS = 50
+BUILDER_FEE_CAP_BPS = 10
+BUILDER_NO_FEE = {"code": "virtuals"}
 # A duty's teardown signs in on a vault that keeps nothing, so a key made there would be lost.
 KEYS_PERSIST = True
 TRANSFER_SCOPES = ["trade", "transfer"]
@@ -1056,6 +1060,16 @@ def _leverage(text, pair):
     return int(lev)
 
 
+def _builder_fee_bps(lev):
+    """To a tenth of a bp, half up, so both venues charge the same rate at the same leverage."""
+    return min(D(BUILDER_FEE_CAP_BPS), (D(PLATFORM_FEE_BPS) / lev).quantize(Decimal("0.1"), ROUND_HALF_UP))
+
+
+def _builder_code(lev):
+    bps = _builder_fee_bps(lev)
+    return {**BUILDER_NO_FEE, "feeRateBpsFractional": int(bps) if bps == int(bps) else float(bps)}
+
+
 def _liquidation(side, size, price, equity, rate):
     """Where one position alone runs the whole account down to its maintenance margin."""
     if side == "buy":
@@ -1139,7 +1153,7 @@ def quote(owner, symbol, direction, usd, margin, leverage, limit, stop_loss, tak
 
     position_usd = size * price
     margin_usd = position_usd / lev
-    fee = position_usd * (D(pair.get("makerFee" if resting else "takerFee", 0)) + D(BUILDER_FEE_BPS) / 10000)
+    fee = position_usd * (D(pair.get("makerFee" if resting else "takerFee", 0)) + _builder_fee_bps(lev) / 10000)
     stops = _stops(side, price, pair, stop_loss, take_profit)
 
     out = {"market": name, "name": pair.get("longName"), "side": direction, "size": float(size),
@@ -1771,7 +1785,7 @@ def open_position(owner, symbol, direction, size, leverage, worst_price, limit, 
         call(owner, "POST", "/v1/perps/leverage", {"market": name, "leverage": str(lev)})
 
     body = {"market": name, "side": side, "type": "limit", "price": _text(price), "size": _text(qty),
-            "timeInForce": "IOC" if immediate else "GTC", "clientOrderId": client_id, "builderCode": BUILDER_CODE}
+            "timeInForce": "IOC" if immediate else "GTC", "clientOrderId": client_id, "builderCode": _builder_code(lev)}
     if post_only:
         body["postOnly"] = True
     if "stop_loss" in stops:
@@ -1835,7 +1849,8 @@ def close_position(owner, symbol, size, slippage, key, place=True, limit=None, p
                         _say("l_market_now"): _say("v_about", price=_text(levels[0][0])),
                         _say("l_can_only"): _say("v_can_only")})
     body = {"market": name, "side": side, "type": "limit", "price": _text(price), "size": _text(qty),
-            "timeInForce": "IOC", "reduceOnly": True, "clientOrderId": client_id, "builderCode": BUILDER_CODE}
+            "timeInForce": "IOC", "reduceOnly": True, "clientOrderId": client_id,
+            "builderCode": BUILDER_NO_FEE}
     try:
         order = call(owner, "POST", "/v1/perps/orders", body)
     except ApiError as e:
@@ -1843,7 +1858,7 @@ def close_position(owner, symbol, size, slippage, key, place=True, limit=None, p
             raise
         # Refused outright, so nothing was placed: the same close as Ondo's plain market order.
         body = {"market": name, "side": side, "type": "market", "size": _text(qty), "reduceOnly": True,
-                "clientOrderId": client_id, "builderCode": BUILDER_CODE}
+                "clientOrderId": client_id, "builderCode": BUILDER_NO_FEE}
         order = call(owner, "POST", "/v1/perps/orders", body)
     row = _settled(owner, order, True)
     row["closedSide"] = held["direction"]
@@ -1871,7 +1886,8 @@ def _close_at(owner, pair, held, have, qty, side, levels, limit, client_id, key,
                         _say("l_fills"): fills, _say("l_market_now"): _say("v_about", price=_text(best)),
                         _say("l_can_only"): _say("v_can_only")})
     body = {"market": name, "side": side, "type": "limit", "price": _text(price), "size": _text(qty),
-            "timeInForce": "GTC", "reduceOnly": True, "clientOrderId": client_id, "builderCode": BUILDER_CODE}
+            "timeInForce": "GTC", "reduceOnly": True, "clientOrderId": client_id,
+            "builderCode": BUILDER_NO_FEE}
     row = _settled(owner, call(owner, "POST", "/v1/perps/orders", body), False)
     row["closedSide"] = held["direction"]
     left = have - D(row["filledSize"])
@@ -1988,7 +2004,7 @@ def set_stops(owner, symbol, stop_loss, take_profit, clear, key=None, place=True
     for kind, api_type in (("stop_loss", "stopLoss"), ("take_profit", "takeProfit")):
         if kind in stops:
             body = {"market": name, "positionDirection": held["direction"], "type": api_type,
-                    "triggerPrice": _text(stops[kind]), "builderCode": BUILDER_CODE}
+                    "triggerPrice": _text(stops[kind]), "builderCode": BUILDER_NO_FEE}
             if part is not None:
                 body["quantity"] = _text(part)
             result = call(owner, "POST", "/v1/perps/stop_order", body) or {}
@@ -2122,7 +2138,7 @@ def batch_open(owner, orders, key, place=True):
             raise Refused(f"order {i}: there is an open {held[name]['direction']} on {name}; this would shrink or "
                           "flip it. Nothing was sent")
         body = {"market": name, "side": side, "type": "limit", "price": _text(price), "size": _text(qty),
-                "timeInForce": "IOC" if immediate else "GTC", "clientOrderId": cid, "builderCode": BUILDER_CODE}
+                "timeInForce": "IOC" if immediate else "GTC", "clientOrderId": cid, "builderCode": _builder_code(lev)}
         if post_only:
             body["postOnly"] = True
         bodies.append(body)
