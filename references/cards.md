@@ -51,9 +51,14 @@ happened at Ondo is in `fills`, `deposits` and `withdrawals`.
 
 ## Fee Collection
 
-Every order and stop the skill places carries Virtuals' Ondo builder code (`virtuals`) at
-10 bps (0.10%) of the fill's value, which Ondo collects with its own fee and pays to Virtuals.
-A quote's `fee_usd` counts both. A TWAP carries none: Ondo takes no builder code on one. Ondo's
+Every order and stop the skill places carries Virtuals' Ondo builder code (`virtuals`), so the
+fill is attributed to it. Only an order that opens or adds (`open`, `open-batch`) sets a fee
+rate, which Ondo collects with its own fee and pays to Virtuals: 50 bps over the leverage, at
+most 10 bps of the fill's value, to a tenth of a bp (10 bps up to 5x, 5 at 10x, 2.5 at 20x), as
+the trading bot charges on Hyperliquid. A close or a stop set on an open position sends the code
+with no rate, and pays no builder fee. A stop loss or take profit set with the open inherits
+that order's builder code, rate included. A quote's `fee_usd` counts both fees. A TWAP carries
+no code: Ondo takes none on one. Ondo's
 fee on an order is `feeUsd`; a withdrawal's is `withdrawalFeeUsd`.
 
 ## Error Codes
