@@ -100,6 +100,7 @@ hurry the first.
 | --- | --- |
 | `markets` | every perp Ondo lists, as one line each under `byKind` (Stock, ETF, Index, Commodity, Crypto, FX, Pre-IPO): ticker (name), max leverage, 24h change, and `NOT OPEN` or `underlying shut`. With `--kind` or `--search`, full rows instead: `market`, `name`, `kind`, `price`, `change24hPct`, `maxLeverage`, `open` (it takes new positions now) and `underlyingClosed` |
 | `market` | one market: `bid`, `ask`, `indexPrice`, `maxLeverage`, `sizeStep`, `priceStep`, the fee rates, `funding` (`ratePct` each interval, `who` pays, `next`), 24-hour volume and open interest, and `notOpenBecause` when Ondo is not taking new positions there |
+| `funding` | what funding added up to on one market over the newest `--hours` hourly payments (24 by default, up to 1000): `sumPct` of the position's value (above zero, longs paid shorts), `who` paid on balance, `hoursShortsPaid`, and `hours`, `from`, `to` for what it covers. Public, like `market` |
 | `status` | `action`: `open-account` (this wallet has never signed in here), `login` (no API key, and the session ran out) or `ready`; with a `todo` whenever it is not `ready` |
 | `login` | has the wallet sign Ondo's sign-in: a card in a chat (`needsApproval`; run again after the approval to finish), at once in a duty whose wallet signs by itself. The first time needs `--accept-terms` and accepts Ondo's terms |
 | `account` | balance, positions and open orders (`references/account.md`) |
