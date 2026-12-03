@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+- New duty template `templates/ondo-coin-hedge`, not yet listed in `SKILL.md`'s
+  `metadata.butler.templates`, so no install brings it until it is added there. It shorts BTC or
+  ETH on Ondo at 1x and holds the same amount of the coin itself in the duty's own wallet on Base
+  (cbBTC for BTC, ETH for ETH), bought and sold with `acp trade` through `bevo.orders`, so the
+  short keeps the funding a Hyperliquid long would pay back. Each tick it reads the Ondo account
+  and the wallet (`bevo.balance()`, `bevo.holding()`) and makes the coin match the short; a swap
+  gets ten minutes to show in the wallet before another is sent or the loss limit is read. It
+  opens only once shorts were paid funding, on balance, over the last 72 hours. It closes both
+  sides at `MAX_LOSS_PCT`, after `RUN_DAYS`, when the wallet cannot buy the coin three times
+  running, once the price has risen 50% from where it opened (a fall closes nothing), or once
+  shorts have paid funding over `FUNDING_CLOSE_DAYS` (28; 0 never), telling the owner at
+  `FUNDING_WARN_DAYS` (14). Once a side is open it never ends itself with one still open. It
+  needs `bevo.orders` and `bevo.holding()` (virtuals-agent `dev`). Not yet run against the live
+  venues. Tests: `tests/test_template_ondo_coin_hedge.py`.
+- New read `funding --market <M> [--hours <N>]`: what Ondo's hourly funding added up to over the
+  newest N payments (24 by default, 1000 at most), as `sumPct` of a position's value (above zero,
+  longs paid shorts), with `who` paid on balance and `hoursShortsPaid`. Public, like `market`.
 - The Platforms row shows Ondo's logo: `assets/icon.svg` (Ondo's mark on an opaque white tile,
   so it reads on the app's dark circle), declared as the portfolio's `icon`. The Butler never
   installs it; the app loads it from this public repo.
