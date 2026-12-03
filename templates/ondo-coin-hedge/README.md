@@ -13,15 +13,14 @@ new wallet (`"wallet": "new"`), `"autoExecute": true` and a funding card of at l
   bound; the wallet then buys the same amount of the coin on Base (cbBTC for BTC, ETH for ETH).
 - **Each minute.** It makes the coin match the short again once they differ by $15 or more. A
   swap is given ten minutes to show in the wallet before another may be sent.
+- **How it is doing.** Its status line gives the funding received and the result against the
+  start, before closing costs; `duty_logs` has both each hour (`holding:`), the owner once a day.
 - **Exits.** It closes both sides at `MAX_LOSS_PCT`, after `RUN_DAYS`, when the Ondo short is gone,
-  when the wallet cannot buy the coin three times running, after a big rise, or once funding has
-  turned for `FUNDING_CLOSE_DAYS`.
-- **A big rise.** Once the price is 50% above where the hedge opened, the short has lost half its
-  margin: both sides are closed, clear of liquidation. The coin gained what the short lost. A fall
-  puts neither side at risk.
+  when the wallet cannot buy the coin three times running, once funding has turned for
+  `FUNDING_CLOSE_DAYS`, or once the price is 50% above the open: the short has then lost half its
+  margin, and the coin gained it. A fall puts neither side at risk.
 - **Funding.** A few times a day it adds up Ondo's hourly funding. Once shorts have paid, on
-  balance, over `FUNDING_WARN_DAYS` it tells the owner; over `FUNDING_CLOSE_DAYS` it closes. A
-  single hour or day against the short changes nothing.
+  balance, over `FUNDING_WARN_DAYS` it tells the owner; over `FUNDING_CLOSE_DAYS` it closes.
 - **End.** With both sides closed it finishes. The cash stays in the Ondo account and the wallet:
   deleting the duty brings it all home. It never ends with one side still open: a failed step is
   tried again each minute, and told after ten.
@@ -47,8 +46,7 @@ any time.
 ## What it will not do
 
 - **Run on the main wallet, or with cards.** It finishes at once with a note.
-- **Promise funding or rewards, or read what was paid.** It reads Ondo's published funding rate;
-  the payments themselves show in the Ondo account.
+- **Promise funding or rewards.** The funding it shows is what Ondo reports for the position.
 - **Bet on the price.** It never holds one side on purpose. The sides can differ by under $15.
 - **Go long on Ondo.** Only a short is hedged by holding the coin.
 - **Use leverage, top up or shrink.** A side that runs low ends the hedge.

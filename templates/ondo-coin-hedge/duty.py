@@ -46,6 +46,8 @@ FUNDING_RETRY_S = 600
 FUNDING_WAIT_TELL_S = 86400
 FUNDING_MAX_DAYS = 41    # the helper reads 1000 hours of funding at most
 COIN_SHOW_S = 600        # how long a swap gets to show in the wallet before the next one may go
+REPORT_LOG_S = 3600      # the figures go into Butler's own record of the duty this often
+REPORT_NOTE_S = 86400    # and to the owner, quietly, this often
 SETUP_WAIT_S = 3 * 3600  # Ondo funded by then, or it ends with nothing opened
 SETTLE_WAIT_S = 20
 HELPER_TIMEOUT_S = 300
@@ -162,14 +164,14 @@ def read_ondo():
     equity = num((got or {}).get("equityUsd"))
     if equity is None:
         return unclear("Ondo account", why or "not readable")
-    size, mark = 0.0, None
+    size, mark, funding = 0.0, None, None
     for p in got.get("positions") or []:
         if p.get("market") == ONDO_MARKET:
-            size, mark = num(p.get("size")), num(p.get("markPrice"))
+            size, mark, funding = num(p.get("size")), num(p.get("markPrice")), num(p.get("fundingUsd"))
             if size is None or not mark:
                 return unclear("Ondo position", "no size or price")
             size = abs(size) if p.get("side") == "long" else -abs(size)
-    return {"equity": equity, "size": size, "mark": mark}
+    return {"equity": equity, "size": size, "mark": mark, "funding": funding}
 
 
 def read_wallet():
@@ -260,17 +262,17 @@ def set_up():
                     "--accept-terms")
     if got is None:
         if why == NOT_SIGNED:
-            bevo.done("needs_auto")
+            bevo.done("own_wallet")
         if why == UNCLEAR:
             unclear("Ondo setup", why)
         else:
             bevo.fail("Ondo setup: %s" % why)
         return False
     if got.get("walletScope") == "main":
-        bevo.done("main_wallet")
+        bevo.done("own_wallet")
     ready = got.get("status")
     if ready == "deposit_card" or bevo.orders.open.approval:
-        bevo.done("needs_auto")  # a card is with the owner: this wallet does not sign by itself
+        bevo.done("own_wallet")  # a card is with the owner: this wallet does not sign by itself
     if ready in ("deposit_failed", "short") or (late and ready != "ready"):
         bevo.done("ondo_unfunded", why=got.get("why") or "Ondo had not credited the deposit in time")
     if ready == "ready":
@@ -373,6 +375,39 @@ def worth(now, wallet):
     return now["equity"] + wallet["cash"] + wallet["coin"] * (price(now, wallet) or 0)
 
 
+def dollars(value):
+    """Cents, and four places under a dollar: an hour of funding on a small position is under a cent."""
+    return round(value, 2 if abs(value) >= 1 else 4)
+
+
+def show_holding():
+    shown = bevo.state.get("shown") or {}
+    bevo.status("holding", funding=shown.get("funding"), result=shown.get("result"))
+
+
+def report(now, wallet, short):
+    """What the hedge has made so far: under the duty's title on every check, in Butler's own
+    record of the duty each hour, which is what it answers "how is it doing" from, and to the
+    owner once a day. The result is against what the duty held before it opened, so it carries
+    the cost of opening and not yet the cost of closing."""
+    state, at = bevo.state, time.time()
+    value = round(worth(now, wallet), 2)
+    result = round(value - state["base"], 2)
+    funding = None if now["funding"] is None else dollars(now["funding"])
+    state["shown"] = {"funding": funding, "result": result}
+    show_holding()
+    if at - (state.get("logged") or 0) >= REPORT_LOG_S:
+        state["logged"] = at
+        bevo.log("holding: short %s %s on Ondo and %s in the wallet · funding received since it opened: %s · "
+                 "the duty holds $%s, $%s against the $%s it started with, before the cost of closing" %
+                 (plain(short), MARKET, plain(wallet["coin"]),
+                  "not readable" if funding is None else "$%s" % funding, value, result, state["base"]))
+    if funding is not None and at - (state.get("noted") or state["opened"]) >= REPORT_NOTE_S:
+        state["noted"] = at
+        bevo.notify("daily", quiet=True, days=int((at - state["opened"]) // 86400), funding=funding,
+                    value=value, result=result)
+
+
 def run(now, wallet):
     state = bevo.state
     if state.get("base") is None:
@@ -415,7 +450,7 @@ def run(now, wallet):
         state["told"] = True  # said once the wallet is seen holding the coin
         value = round(size * state["entry"], 2)
         bevo.notify("opened", size=size, price=state["entry"], position=value)
-    bevo.status("holding", size=short)
+    report(now, wallet, short)
 
 
 def close(now, wallet):
@@ -481,7 +516,10 @@ def step():
         return
     bevo.state["unclear"] = 0
     if not swap_showing(wallet):
-        bevo.status("closing" if phase == "close" else "holding", size=-now["size"])
+        if phase == "close":
+            bevo.status("closing")
+        else:
+            show_holding()
         return
     if phase == "run":
         run(now, wallet)
