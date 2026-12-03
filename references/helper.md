@@ -121,7 +121,7 @@ hurry the first.
 | `fills` | the newest fills, each with `what` (open long, close short, ...), `price`, `size`, `feeUsd`, `pnlUsd`, and a `summary` that covers only the fills returned |
 | `deposit-plan` | the deposit address for this account, with `network`, `chainId` and `amountUsd` for the send |
 | `deposits`, `withdrawals` | the newest 20 of each with their `status` |
-| `withdraw` | prepares sending USDC from the Ondo account to the owner's wallet; confirmed, it adds that wallet to Ondo's address book the first time and files the withdrawal |
+| `withdraw` | prepares sending USDC (`--amount` to 6 decimals, or `--all` for all the free cash less the fee; positions stay open, unlike the teardown's `venue.py withdraw --all`) from the Ondo account to the owner's wallet; confirmed, it adds that wallet to Ondo's address book the first time and files the withdrawal |
 
 ## The quote, field by field
 

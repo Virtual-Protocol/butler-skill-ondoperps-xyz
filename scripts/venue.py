@@ -59,7 +59,7 @@ def _sendable(balance, account):
     """What a withdrawal can move now: Ondo takes its fee on top of the amount."""
     free = ondo.D(balance.get("withdrawableMargin") or 0)
     fee = ondo.D(account.get("withdrawalFeeUSD") or 0)
-    return ondo._floor(max(free - fee, Decimal(0)), CENT), free
+    return ondo._floor(max(free - fee, Decimal(0)), ondo.USDC_STEP), free
 
 
 def precheck(address, fetch=None):

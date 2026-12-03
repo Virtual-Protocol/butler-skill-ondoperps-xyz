@@ -77,6 +77,8 @@ PRIVACY_VERSION = 1
 # for real both ways (2026-11-30); Solana withdrawals of USDC are switched off at Ondo.
 CHAIN_IDS = {"ethereum": 1}
 WITHDRAW_NETWORK = "ethereum"
+# A withdrawal is sent to USDC's own 6 decimals, so a teardown leaves no sub-cent dust at Ondo.
+USDC_STEP = Decimal("0.000001")
 DEPOSIT_NETWORK = "ethereum"
 # How far past the best price an immediate order may fill, unless the owner names another.
 DEFAULT_SLIPPAGE_PCT = Decimal("0.5")
@@ -2829,9 +2831,10 @@ def withdraw(owner, amount, network, key, place=True):
     _api_key(owner)
     if not _is_withdrawal_address(owner):
         _session_token(owner)
-    usdc = _positive(amount, "--amount")
-    if usdc != round(usdc, 2):
-        raise Refused("give --amount in dollars and cents")
+    everything = amount is None
+    usdc = None if everything else _positive(amount, "--amount")
+    if usdc is not None and usdc != _floor(usdc, USDC_STEP):
+        raise Refused("give --amount to at most 6 decimals, USDC's own, or --all")
     net = _network(network)
     wid = _client_id(key)
     try:
@@ -2845,9 +2848,14 @@ def withdraw(owner, amount, network, key, place=True):
     free = D(call(owner, "GET", "/v1/perps/balance")["withdrawableMargin"])
     fee = D(acct.get("withdrawalFeeUSD") or 0)
     # Ondo takes its fee on top of the amount (live: 8.83 against 9.825888 was refused as needing 9.83).
-    most = _floor(max(free - fee, Decimal(0)), Decimal("0.01"))
+    most = _floor(max(free - fee, Decimal(0)), USDC_STEP)
+    if everything:
+        if most <= 0:
+            raise Refused(f"nothing can be withdrawn now: {_text(free)} USDC is free and Ondo's {_money(fee)} fee "
+                          "comes on top of any withdrawal")
+        usdc = most
     if usdc > most:
-        raise Refused(f"at most {_money(most)} can be withdrawn now: {_money(_floor(free, Decimal('0.01')))} is "
+        raise Refused(f"at most {_text(most)} USDC can be withdrawn now: {_money(_floor(free, Decimal('0.01')))} is "
                       f"free and Ondo takes its {_money(fee)} fee on top. Anything else backs open positions or is "
                       "unrealised profit")
     if not place:
@@ -3058,7 +3066,8 @@ def main(argv):
     ps.add_argument("--market", required=True)
     ps.add_argument("--since", help="unix seconds: add the fills since then (realizedSince)")
     wd = owned("withdraw")
-    wd.add_argument("--amount", required=True)
+    wd.add_argument("--amount", help="USDC, to 6 decimals")
+    wd.add_argument("--all", action="store_true", help="all that can go now, less Ondo's fee on top")
     wd.add_argument("--key", required=True)
     a = p.parse_args(argv)
 
@@ -3152,6 +3161,8 @@ def _run(a, owner):
     if a.cmd == "position":
         return position(owner, a.market, a.since)
     if a.cmd == "withdraw":
+        if bool(a.amount) == a.all:
+            raise Refused("withdraw takes exactly one of --amount <USDC> or --all")
         return withdraw(owner, a.amount, None, a.key, place=False)
     if a.cmd == "withdrawals":
         return withdrawals(owner)

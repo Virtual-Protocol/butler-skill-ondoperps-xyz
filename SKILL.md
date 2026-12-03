@@ -135,8 +135,8 @@ Run the ask's first command at once. Read a reference only when a step names it.
    the mark price reaches it; a fast market can lose more: say so.
 
 8. [FIXED] Withdraw only when asked. `withdraw` refuses past `withdrawableUsd` less
-   `withdrawalFeeUsd` (on top; a big share of a small amount: say the total) and says the
-   most. Ondo pays out only on Ethereum: it lands in their wallet there, then goes to
+   `withdrawalFeeUsd` (on top; most of a small amount: say the total), says the
+   most; `--all` takes it. Ondo pays out only on Ethereum: it lands in their wallet there, then goes to
    Base: a card each, said up front. Step 9:
 
    ```sh

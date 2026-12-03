@@ -26,6 +26,18 @@
 - New read `funding --market <M> [--hours <N>]`: what Ondo's hourly funding added up to over the
   newest N payments (24 by default, 1000 at most), as `sumPct` of a position's value (above zero,
   longs paid shorts), with `who` paid on balance and `hoursShortsPaid`. Public, like `market`.
+- `withdraw` and the duty teardown (`venue.py withdraw`) send to USDC's 6 decimals instead of
+  rounding down to the cent. Rounding to the cent left up to $0.009999 at Ondo for every duty
+  wallet, and each one showed as its own Ondo Perps row in Platforms. The fee is still
+  subtracted first, because Ondo adds it on top of the amount. `withdraw --amount` now takes up
+  to 6 decimals, and its "at most" refusal gives the exact amount (`at most 8.825888 USDC`).
+  Deposits still go in whole cents.
+- `withdraw --all` asks for everything that can be withdrawn, less Ondo's fee, to the last USDC
+  unit. It takes exactly one of `--all` and `--amount`, as outcome-xyz's `withdraw.mjs` does.
+  The amount is worked out from the live balance when the card is made, and the card and
+  `confirm` carry that exact figure. `references/duty.md`'s ending step uses it, so a duty that
+  ends its own job leaves no dust either. Until now that step read `account`'s
+  `withdrawableUsd`, which is rounded down to the cent.
 - The Platforms row shows Ondo's logo: `assets/icon.svg` (Ondo's mark on an opaque white tile,
   so it reads on the app's dark circle), declared as the portfolio's `icon`. The Butler never
   installs it; the app loads it from this public repo.
