@@ -126,6 +126,8 @@ class FakeOndo:
         if path == "/v1/perps/contracts":
             return [{"market": "NVDA-USD.P", "disabled": False, "isClosed": False, "lastPrice": "100",
                      "nextFundingRate": "0.0000125", "priceChangePercent": "1"}]
+        if path.startswith("/v1/perps/funding_rate_history"):
+            return self.funding_rows[:int(path.rsplit("limit=", 1)[1])]
         if path.startswith("/v1/perps/depth"):
             return {"asks": [["100.00", "5"], ["100.20", "5"], ["103.00", "50"]],
                     "bids": [["99.90", "5"], ["99.70", "5"], ["97.00", "50"]]}
@@ -1162,6 +1164,27 @@ class MarketsTest(OndoTest):
         full = self.ondo.markets(search="nvidia")
         self.assertEqual(full["markets"][0]["market"], "NVDA-USD.P")
         self.assertEqual(full["markets"][0]["price"], 100.0)
+
+
+class FundingHistoryTest(OndoTest):
+    def test_it_adds_up_the_newest_hours_and_says_who_paid(self):
+        # Newest first, as Ondo answers: shorts paid in two of the newest three hours.
+        self.fake.funding_rows = [{"market": "NVDA-USD.P", "time": "2026-12-02T0%d:00:01Z" % h, "fundingRate": rate}
+                                  for h, rate in ((5, "-0.00002"), (4, "0.0000125"), (3, "-0.00001"), (2, "0.0001"))]
+        three = self.ondo.funding_history("NVDA", "3")
+        self.assertEqual((three["market"], three["hours"], three["hoursShortsPaid"]), ("NVDA-USD.P", 3, 2))
+        self.assertAlmostEqual(three["sumPct"], -0.00175)
+        self.assertEqual((three["who"], three["from"], three["to"]),
+                         ("shorts paid longs", "2026-12-02T03:00:01Z", "2026-12-02T05:00:01Z"))
+        every = self.ondo.funding_history("NVDA", "1000")
+        self.assertEqual((every["hours"], every["who"]), (4, "longs paid shorts"))
+        self.assertIn("limit=1000", self.fake.calls[-1][1])
+
+    def test_hours_outside_one_page_are_refused_before_anything_is_asked(self):
+        self.fake.funding_rows = []
+        for hours in ("0", "1001", "a day"):
+            self.assertIn("--hours", self.refused(lambda: self.ondo.funding_history("NVDA", hours)))
+        self.assertFalse([c for c in self.fake.calls if "funding_rate_history" in c[1]])
 
 
 class QuoteTest(OndoTest):

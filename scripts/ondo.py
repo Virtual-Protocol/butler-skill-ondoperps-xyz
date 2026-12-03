@@ -943,6 +943,29 @@ def _funding(rate, at):
     return {"ratePct": float(r * 100), "next": at, "who": who}
 
 
+FUNDING_MAX_HOURS = 1000  # one page of Ondo's history, a little under 42 days
+
+
+def funding_history(symbol, hours):
+    """What funding added up to over the newest `hours` hourly payments. Above zero, longs paid
+    shorts on balance."""
+    name = _pair(symbol)["market"]
+    try:
+        n = int(str(hours))
+    except ValueError:
+        n = 0
+    if not 1 <= n <= FUNDING_MAX_HOURS:
+        raise Refused(f"--hours is a whole number from 1 to {FUNDING_MAX_HOURS}")
+    rows = public(f"/v1/perps/funding_rate_history?market={urllib.parse.quote(name)}&limit={n}") or []
+    rates = [D(r["fundingRate"]) for r in rows[:n] if r.get("fundingRate") not in (None, "")]
+    total = sum(rates, Decimal(0))
+    who = "longs paid shorts" if total > 0 else "shorts paid longs" if total < 0 else "nobody paid"
+    times = sorted(r["time"] for r in rows[:n] if r.get("time"))
+    return {"market": name, "hours": len(rates), "sumPct": float(total * 100), "who": who,
+            "hoursShortsPaid": sum(1 for r in rates if r < 0),
+            "from": times[0] if times else None, "to": times[-1] if times else None}
+
+
 # ---- the account ----------------------------------------------------------------
 
 def _position_row(p):
@@ -2937,8 +2960,11 @@ def main(argv):
     m.add_argument("--search")
     one = sub.add_parser("market")
     one.add_argument("--market", required=True)
+    fh = sub.add_parser("funding")
+    fh.add_argument("--market", required=True)
+    fh.add_argument("--hours", default="24", help=f"how many hourly payments back, up to {FUNDING_MAX_HOURS}")
     # Public reads need no owner, but the agent habitually passes one: accept it rather than fail.
-    for s in (m, one):
+    for s in (m, one, fh):
         s.add_argument("--owner", help=argparse.SUPPRESS)
 
     def owned(name):
@@ -3040,6 +3066,8 @@ def main(argv):
         return markets(a.kind, a.search)
     if a.cmd == "market":
         return market(a.market)
+    if a.cmd == "funding":
+        return funding_history(a.market, a.hours)
     owner = _owner(a.owner)
     out = _run(a, owner)
     if IN_DUTY and a.cmd in ("status", "ready"):

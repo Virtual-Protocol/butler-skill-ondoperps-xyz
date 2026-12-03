@@ -304,7 +304,8 @@ new detail goes into a reference file.
    `metadata.butler.templates` and come with the skill: a link install, or butler-skills'
    index row for the skill, files them at the skill's version (`ondo-trade@<SKILL.md version>`).
    Their `recipe.json` carries no `version`; bumping the skill's `version` is what publishes a
-   changed template.
+   changed template. `templates/ondo-coin-hedge` is not in that list yet, so no install brings
+   it: add it there once it has run against the live venues.
 
 ## Layout
 
@@ -326,9 +327,11 @@ scripts/
 templates/
   ondo-trade/                         duty template: open one position, close it at a target or stop
   ondo-delta-neutral/                 duty template: hold BTC or ETH here, hedged the other way on Hyperliquid
+  ondo-coin-hedge/                    duty template: short BTC or ETH here, the coin itself held in the wallet (not listed yet)
 tests/
   test_template_ondo_trade.py         the template's duty.py against a stand-in bevo and helper
   test_template_ondo_delta_neutral.py that template's duty.py against stand-in bevo, helper and Hyperliquid
+  test_template_ondo_coin_hedge.py    that template's duty.py against stand-in bevo, helper and wallet
   test_ondo.py                        the helper against a fake exchange
   test_portfolio.py                   portfolio.py's mapping and error codes, with no network
   test_venue.py                       venue.py against the fake exchange, vault and Butler
