@@ -2,8 +2,8 @@
 
 ## Unreleased
 
-- New duty template `templates/ondo-coin-hedge`, not yet listed in `SKILL.md`'s
-  `metadata.butler.templates`, so no install brings it until it is added there. It shorts BTC or
+- New duty template `templates/ondo-coin-hedge`, listed in `SKILL.md`'s
+  `metadata.butler.templates`, so an install brings it. It shorts BTC or
   ETH on Ondo at 1x and holds the same amount of the coin itself in the duty's own wallet on Base
   (cbBTC for BTC, ETH for ETH), bought and sold with `acp trade` through `bevo.orders`, so the
   short keeps the funding a Hyperliquid long would pay back. Each tick it reads the Ondo account

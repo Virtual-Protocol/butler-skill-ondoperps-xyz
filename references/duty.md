@@ -6,8 +6,9 @@ target or stop (opened now or once a price is reached, up to N times, closed by 
 the `ondo-trade` template (`SKILL.md`, Duty usage), with no code to write;
 everything below about the owner's yes and filing still applies to it. BTC or ETH held here
 and hedged the other way on Hyperliquid, for Ondo's rewards, is the `ondo-delta-neutral`
-template, filed the same way. Anything else: write the program the way the duty-code skill
-shows.
+template, filed the same way. BTC or ETH shorted here with the coin itself held in the duty's
+wallet, for the funding Ondo pays shorts and its rewards, is the `ondo-coin-hedge` template,
+filed the same way. Anything else: write the program the way the duty-code skill shows.
 
 ## Before filing: the owner's yes
 
