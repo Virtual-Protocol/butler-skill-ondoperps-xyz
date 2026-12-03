@@ -88,7 +88,7 @@
     "funding": "Funding Ondo · next check {next}",
     "waiting": "Waiting on funding · next check {next}",
     "opening": "Opening the hedge · next check {next}",
-    "holding": "Hedged {size} {MARKET} · next check {next}",
+    "holding": "Funding ${funding} · net ${result} · check {next}",
     "closing": "Closing both sides · next check {next}",
     "unclear": "Checking both sides · next check {next}"
   },
@@ -111,6 +111,10 @@
     "funding_warn_open": {
       "text": "Funding has run against the short for {days} days: about ${paid} paid, {pct}% of the position · it stays open until you end it",
       "push": "Funding has turned against the short",
+      "kind": "progress"
+    },
+    "daily": {
+      "text": "Day {days}: funding received so far ${funding} · the duty holds ${value}, ${result} against the start, before the cost of closing",
       "kind": "progress"
     },
     "closed_time": {
@@ -140,8 +144,7 @@
     "open_failed": "Ondo would not take the open · {why} · nothing is open and no coin was bought · delete this duty to bring the money home",
     "ondo_unfunded": "The money did not reach Ondo · {why} · nothing was opened · delete this duty to bring the money home",
     "wallet_short": "The wallet holds ${have} after funding Ondo and the coin needs ${need} · nothing was opened · delete this duty to bring the money home, and file it with a funding card of at least 2.1 times the margin",
-    "needs_auto": "This duty's wallet does not sign by itself, so it cannot keep the short and the coin in step · file it again with a wallet of its own and auto-execute",
-    "main_wallet": "This hedge runs only from a wallet of its own, never your main wallet · file it again with a new wallet",
+    "own_wallet": "This hedge runs only from a wallet of its own that signs by itself, never your main wallet or with a card each step: it could not keep the short and the coin in step · file it again with a new wallet and auto-execute",
     "bad_settings": "This duty cannot run: {why}"
   }
 }

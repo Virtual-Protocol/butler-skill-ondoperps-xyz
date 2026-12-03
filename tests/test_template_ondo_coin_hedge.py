@@ -85,6 +85,7 @@ class World:
         self.calls, self.script = [], {}
         self.swap_mode = "fill"               # fill, refuse, or stuck (placed and never settled)
         self.funding = {}                     # hours asked -> sumPct; anything else pays shorts
+        self.paid = 0.0                       # funding the short has received; None: Ondo does not say
 
     # ---- the Ondo helper ----
 
@@ -112,7 +113,8 @@ class World:
         positions = []
         if self.ondo.size:
             positions.append({"market": self.market + "-USD.P", "side": "long" if self.ondo.size > 0 else "short",
-                              "size": self.ondo.size, "markPrice": self.mark})
+                              "size": self.ondo.size, "markPrice": self.mark,
+                              **({} if self.paid is None else {"fundingUsd": self.paid})})
         return Result(0, {"ok": True, "exists": True, "equityUsd": round(self.ondo.worth(self.mark), 2),
                           "positions": positions})
 
@@ -204,6 +206,7 @@ class FakeBevo(types.ModuleType):
         self.orders = Orders(world)
         world.bevo = self  # so a test's each_tick can reach what the program has sent so far
         self.notes, self.statuses, self.fails, self.logs, self.dones = [], [], [], [], []
+        self.quiet = []  # the notes sent with no push, kept apart from the ones that reach the owner's phone
 
     def run(self, argv, timeout=300):
         assert argv[0] == "python3" and argv[1].endswith("/ondo.py"), argv
@@ -233,7 +236,7 @@ class FakeBevo(types.ModuleType):
 
     def notify(self, name, quiet=False, push=None, **values):
         assert name in RECIPE["notes"], name
-        self.notes.append((name, values))
+        (self.quiet if quiet else self.notes).append((name, values))
 
     def done(self, name=None, **values):
         assert name in RECIPE["notes"], name
@@ -316,7 +319,8 @@ class SetupTest(unittest.TestCase):
         self.assertAlmostEqual(world.coin, 0.0016 * (1 - SWAP_FEE))
         self.assertEqual([name for name, _ in fake.notes], ["opened"])
         self.assertEqual(fake.notes[0][1], {"size": 0.0016, "price": 60000.0, "position": 96.0})
-        self.assertEqual(fake.statuses[-1], ("holding", {"size": 0.0016}))
+        # The half percent the coin's swap cost is all the hedge has made so far.
+        self.assertEqual(fake.statuses[-1], ("holding", {"funding": 0.0, "result": -0.48}))
         self.assertEqual(fake.fails, [])
 
     def test_ondo_orders_carry_keys_of_their_own_under_64_characters(self):
@@ -345,9 +349,9 @@ class SetupTest(unittest.TestCase):
 
     def test_a_wallet_that_does_not_sign_by_itself_or_the_main_wallet_ends_it(self):
         fake = run(World(ready_steps=["deposit_card"]), ticks=1)
-        self.assertEqual(fake.dones, [("needs_auto", {})])
+        self.assertEqual(fake.dones, [("own_wallet", {})])
         fake = run(World(scope="main"), ticks=1)
-        self.assertEqual(fake.dones, [("main_wallet", {})])
+        self.assertEqual(fake.dones, [("own_wallet", {})])
 
     def test_bad_settings_end_before_anything_is_sent(self):
         for params, word in (({"MARKET": "NVDA"}, "MARKET"), ({"MARGIN_USD": 10}, "MARGIN_USD"),
@@ -526,6 +530,72 @@ class ExitTest(unittest.TestCase):
         self.assertEqual(fake2.dones[0][0], "closed_loss")
         self.assertEqual(world.coin, 0)
         self.assertAlmostEqual(fake2.dones[0][1]["value"], world.ondo.cash + world.usdc, places=2)
+
+
+class ReportTest(unittest.TestCase):
+    def paid(self, world, usd):
+        world.paid += usd
+        world.ondo.cash += usd
+
+    def test_the_status_line_carries_the_funding_received_and_the_result_against_the_start(self):
+        world, first = opened()
+        self.paid(world, 0.37)
+        fake = run(world, ticks=1, state=dict(first.state))
+        self.assertEqual(fake.statuses[-1], ("holding", {"funding": 0.37, "result": -0.11}))
+        self.paid(world, 2.0)
+        fake = run(world, ticks=1, state=dict(fake.state))
+        self.assertEqual(fake.statuses[-1], ("holding", {"funding": 2.37, "result": 1.89}))
+
+    def test_funding_under_a_dollar_keeps_four_places(self):
+        world, first = opened()
+        self.paid(world, 0.0123)
+        fake = run(world, ticks=1, state=dict(first.state))
+        self.assertEqual(fake.statuses[-1][1]["funding"], 0.0123)
+
+    def test_butlers_record_gets_the_figures_once_an_hour_not_every_minute(self):
+        world, first = opened()
+        self.assertEqual(len([line for line in first.logs if line.startswith("holding:")]), 1)
+        self.paid(world, 0.37)
+        fake = run(world, ticks=130, state=dict(first.state))
+        lines = [line for line in fake.logs if line.startswith("holding:")]
+        self.assertEqual(len(lines), 2)
+        self.assertIn("short 0.0016 BTC on Ondo", lines[-1])
+        self.assertIn("funding received since it opened: $0.37", lines[-1])
+        self.assertIn("the duty holds $208.89, $-0.11 against the $209.0 it started with", lines[-1])
+
+    def test_the_owner_gets_a_quiet_line_once_a_day(self):
+        world, first = opened()
+        self.paid(world, 0.37)
+
+        def hourly(i, w):
+            w.clock += 3540
+
+        early = run(world, ticks=10, state=dict(first.state), each_tick=hourly)
+        self.assertEqual((first.quiet, early.quiet), ([], []))  # nothing on the day it opened
+        fake = run(world, ticks=40, state=dict(early.state), each_tick=hourly)
+        self.assertEqual(fake.quiet, [("daily", {"days": 1, "funding": 0.37, "value": 208.89, "result": -0.11}),
+                                      ("daily", {"days": 2, "funding": 0.37, "value": 208.89, "result": -0.11})])
+        self.assertEqual(fake.notes, [])
+
+    def test_funding_ondo_does_not_report_is_left_out_and_never_shown_as_zero(self):
+        world, first = opened()
+        world.paid = None
+
+        def hourly(i, w):
+            w.clock += 3540
+
+        fake = run(world, ticks=30, state=dict(first.state), each_tick=hourly)
+        self.assertEqual(fake.statuses[-1], ("holding", {"funding": None, "result": -0.48}))
+        self.assertEqual(fake.quiet, [])
+        self.assertIn("funding received since it opened: not readable", fake.logs[-1])
+
+    def test_a_swap_that_has_not_shown_yet_keeps_the_last_figures_on_the_line(self):
+        world = funded(World())
+        world.lag_s = 300  # the coin's buy takes five minutes to show in the wallet
+        fake = run(world, ticks=3, state=OPEN_STATE)
+        self.assertEqual(len(swaps(fake)), 1)
+        holding = [values for name, values in fake.statuses if name == "holding"]
+        self.assertEqual(holding, [{"funding": 0.0, "result": 0.0}] * 4)
 
 
 class FundingTest(unittest.TestCase):

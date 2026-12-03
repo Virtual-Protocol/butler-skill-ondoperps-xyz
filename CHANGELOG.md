@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- `ondo-coin-hedge` says how it is doing while it runs. Its status line reads
+  `Funding $0.37 · net $-0.11 · check in 1 min`: the funding Ondo reports the short has received
+  since it opened (`position`'s `fundingUsd`), and what the duty holds against what it held before
+  opening, which carries the cost of opening and not yet of closing. The same figures go into the
+  duty's log once an hour (a `holding:` line, which Butler reads with `duty_logs` when asked how it
+  is doing) and to the owner as a quiet note once a day (`daily`). Funding Ondo does not report is
+  left out, never shown as zero.
 - New duty template `templates/ondo-coin-hedge`, listed in `SKILL.md`'s
   `metadata.butler.templates`, so an install brings it. It shorts BTC or
   ETH on Ondo at 1x and holds the same amount of the coin itself in the duty's own wallet on Base
