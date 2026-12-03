@@ -86,11 +86,11 @@
   "status": {
     "starting": "Setting up · next check {next}",
     "funding": "Funding Ondo · next check {next}",
-    "waiting": "Waiting for funding to favour shorts · next check {next}",
+    "waiting": "Waiting on funding · next check {next}",
     "opening": "Opening the hedge · next check {next}",
-    "holding": "Short {size} {MARKET}, coin held · next check {next}",
+    "holding": "Hedged {size} {MARKET} · next check {next}",
     "closing": "Closing both sides · next check {next}",
-    "unclear": "Checking Ondo and the wallet · next check {next}"
+    "unclear": "Checking both sides · next check {next}"
   },
   "notes": {
     "opened": {

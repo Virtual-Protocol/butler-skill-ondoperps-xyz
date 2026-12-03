@@ -300,12 +300,11 @@ new detail goes into a reference file.
 2. Merge to `main` and tag `vX.Y.Z`. A published `name@version` is immutable.
 3. In `butler-skills`, add or move the `ondoperps-xyz` row in `skills.json` to the tag
    (listing is maintainer-only).
-4. The duty templates (`ondo-trade`, `ondo-delta-neutral`) are listed in `SKILL.md`'s
+4. The duty templates (`ondo-trade`, `ondo-delta-neutral`, `ondo-coin-hedge`) are listed in `SKILL.md`'s
    `metadata.butler.templates` and come with the skill: a link install, or butler-skills'
    index row for the skill, files them at the skill's version (`ondo-trade@<SKILL.md version>`).
    Their `recipe.json` carries no `version`; bumping the skill's `version` is what publishes a
-   changed template. `templates/ondo-coin-hedge` is not in that list yet, so no install brings
-   it: add it there once it has run against the live venues.
+   changed template.
 
 ## Layout
 
@@ -327,7 +326,7 @@ scripts/
 templates/
   ondo-trade/                         duty template: open one position, close it at a target or stop
   ondo-delta-neutral/                 duty template: hold BTC or ETH here, hedged the other way on Hyperliquid
-  ondo-coin-hedge/                    duty template: short BTC or ETH here, the coin itself held in the wallet (not listed yet)
+  ondo-coin-hedge/                    duty template: short BTC or ETH here, the coin itself held in the wallet
 tests/
   test_template_ondo_trade.py         the template's duty.py against a stand-in bevo and helper
   test_template_ondo_delta_neutral.py that template's duty.py against stand-in bevo, helper and Hyperliquid
