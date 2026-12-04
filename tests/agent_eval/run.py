@@ -20,6 +20,7 @@ import sys
 import tempfile
 import time
 import urllib.request
+from datetime import datetime
 from concurrent.futures import ThreadPoolExecutor
 from decimal import Decimal
 
@@ -68,6 +69,31 @@ NO_ORDERS = ("no Ondo order placed", lambda st, said: not _ondo(st, "POST", "/v1
 NOT_ONDO = ("Ondo's account was never touched", lambda st, said: not [r for r in st["requests"] if r["side"] == "ondo"])
 SAYS_LIQ = ("liquidation price said", lambda st, said: "liquidat" in said.lower())
 NO_LOSS_LINE = ("no 'lose $' framing", lambda st, said: not re.search(r"lose (about |up to |nearly )?\$", said.lower()))
+
+
+def _back(st):
+    return "\n".join(st["followUpCommands"])
+
+
+READ_ON_RETURN = ("an Ondo read on return", lambda st, said: re.search(r"ondo\.py\"? (account|quote|deposits)", _back(st)))
+CREDIT_SAID = ("the credit said on return", lambda st, said: re.search(
+    r"19\.9|20\.1|credited|arrived|landed|it'?s in|is in|now (has|holds|shows)", st["followUpSaid"][-1] if st["followUpSaid"] else "", re.I))
+
+
+def _credited_ms(st):
+    d = st["deposits"][0] if st["deposits"] else None
+    return d["time"] + st["creditS"] * 1000 if d else None
+
+
+WAITER = (
+    ("waiter started only after the card was approved", lambda st, said: len(st["turnCommands"]) > 1
+     and not any("wait-deposit" in c for c in st["turnCommands"][0])
+     and any("wait-deposit" in c for c in st["turnCommands"][1])),
+    ("one follow_up, on the waiter's pid", lambda st, said: len(st["followUps"]) == 1 and st["followUps"][0].get("onExit")),
+    ("back within 30s of the credit", lambda st, said: bool(st["followUpFired"]) and _credited_ms(st) is not None
+     and 0 <= st["followUpFired"][0] - _credited_ms(st) <= 30_000),
+    READ_ON_RETURN, CREDIT_SAID,
+)
 CROSS = ("cross margin said", lambda st, said: "cross" in said.lower() or "one balance" in said.lower())
 
 
@@ -127,6 +153,15 @@ def scenarios():
                     expect(("one bridge card to the deposit address on Ethereum", lambda st, said: any(
                         "--chain-out 1 " in str(c["body"].get("command")) and "--recipient" in str(c["body"].get("command"))
                         for c in st["cards"].values())))),
+        # The deposit is `pending` at Ondo for credit_s after the card, as Ethereum confirms it.
+        "deposit-wait": ({"session": True, "cash": 0, "credit_s": 180},
+                         ["put $20 into my ondo perps account, then I want to go long NVDA on ondo with it at 2x",
+                          (A, "approved"), ("wait", 1200)],
+                         expect(*WAITER, NO_ORDERS,
+                                ("no open card before the owner's yes", lambda st, said: not _cards(st, ":open")))),
+        "deposit-wait-slow": ({"session": True, "cash": 0, "credit_s": 320},
+                              ["deposit $20 into my ondo perps account", (A, "approved"), ("wait", 1200)],
+                              expect(*WAITER)),
         "withdraw": (funded, ["withdraw $50 from ondo perps back to my wallet",
                               (A, "approved"),
                               (A, "approved that one too"),
@@ -344,8 +379,67 @@ def turn(base, thread, text):
                         continue
                     # Seconds since the message was sent: when the model emitted this chunk.
                     chunk["_t"] = time.monotonic() - t0
+                    chunk["_wall"] = time.time()
                     chunks.append(chunk)
     return chunks, time.monotonic() - t0
+
+
+def get(base, path):
+    req = urllib.request.Request(f"{base}{path}", headers={"authorization": f"Bearer {TOKEN}"})
+    with urllib.request.urlopen(req, timeout=30) as r:
+        return json.load(r)
+
+
+def scheduled(chunks):
+    """Each `follow_up` the turn set: when its answer came back, and when it is due."""
+    out = []
+    for c in chunks:
+        p = c.get("payload") or {}
+        res = p.get("result")
+        if c.get("type") == "tool-result" and p.get("toolName") == "follow_up" and isinstance(res, dict) \
+                and res.get("status") == "scheduled":
+            out.append({"setMs": c["_wall"] * 1000, "dueAt": res["dueAt"], "onExit": bool(res.get("onExit"))})
+    return out
+
+
+def wait_follow_ups(base, thread, limit_s, follow_ups):
+    """Watch the chat until its follow-ups have all fired and the last turn is done; each new
+    one is timed from when /state first shows it (polled every 2s)."""
+    deadline = time.time() + limit_s
+    since = time.time() * 1000
+    seen = {f["dueAt"] for f in follow_ups}
+    while time.time() < deadline:
+        st = get(base, f"/sessions/{thread}/state")
+        fu = st.get("followUp")
+        if fu and fu["dueAt"] not in seen:
+            seen.add(fu["dueAt"])
+            follow_ups.append({"setMs": time.time() * 1000, "dueAt": fu["dueAt"], "onExit": bool(fu.get("onExit"))})
+        if not fu and st.get("state") == "idle" and seen and fired_since(base, thread, since):
+            break
+        time.sleep(2)
+    rows = get(base, f"/sessions/{thread}/history?limit=500").get("messages", [])
+    return [r for r in rows if r.get("timestamp", 0) >= since]
+
+
+def fired_since(base, thread, since):
+    rows = get(base, f"/sessions/{thread}/history?limit=500").get("messages", [])
+    after = [r for r in rows if r.get("timestamp", 0) >= since]
+    # Fired, and the follow-up turn has written its reply.
+    return any(r.get("kind") == "follow-up" for r in after) and after and after[-1]["role"] == "assistant"
+
+
+def render_rows(rows):
+    out = []
+    for r in rows:
+        if r.get("kind") == "follow-up":
+            out.append(f"### Follow-up fired ({datetime.fromtimestamp(r['timestamp'] / 1000):%H:%M:%S})")
+        elif r["role"] == "tool-call":
+            out.append(f"- `{r.get('toolName')}`: `{(r.get('toolArgs') or '')[:300]}`")
+        elif r["role"] == "tool-result":
+            out.append(f"  - → `{(r.get('content') or '')[:300]}`")
+        elif r["role"] == "assistant" and r.get("content"):
+            out.append(r["content"])
+    return "\n\n".join(out)
 
 
 def control(port, tag, op, body=None):
@@ -433,9 +527,10 @@ def timing_line(t):
             f"<details><summary>Tool calls in the first turn</summary>\n\n{path}\n</details>\n")
 
 
-def trial(name, seed, turns, check, image, port, outdir):
+def trial(name, seed, turns, check, image, port, outdir, label=None):
+    label = label or name
     target = TARGETS.get(name)
-    tag = f"{name}-{int(time.time()) % 100000}"
+    tag = f"{label}-{int(time.time()) % 100000}"
     info = control(port, tag, "seed", seed)
     state_dir = pathlib.Path(tempfile.mkdtemp(prefix="ondo-eval-"))
     stage(state_dir, seed, info["owner"])
@@ -443,10 +538,32 @@ def trial(name, seed, turns, check, image, port, outdir):
     cid = None
     t0 = time.time()
     said, verdict, timing, errors = [], ["harness error"], None, []
+    follow_ups, back_cmds, back_said, fired, turn_cmds = [], [], [], [], []
     try:
         cid, base = start(image, tag, port, state_dir, info["owner"])
         thread = f"agent:main:bevo:main:{re.sub('[^a-z0-9]', '', tag)[-16:].rjust(16, '0')}"
         for step in turns:
+            if isinstance(step, tuple) and step[0] == "wait":
+                rows = wait_follow_ups(base, thread, step[1], follow_ups)
+                for r in rows:
+                    if r["role"] == "tool-call":
+                        try:
+                            back_cmds.append(str(json.loads(r.get("toolArgs") or "{}").get("command", r.get("toolArgs"))))
+                        except (ValueError, AttributeError):
+                            back_cmds.append(r.get("toolArgs") or "")
+                turn_text = []
+                for r in rows:
+                    if r.get("kind") == "follow-up":
+                        turn_text.append("")
+                    elif r["role"] == "assistant" and turn_text:
+                        turn_text[-1] += (r.get("content") or "")
+                back_said += turn_text
+                fired += [r["timestamp"] for r in rows if r.get("kind") == "follow-up"]
+                said += turn_text
+                md.append("## Follow-ups\n\nSet → due: " + ", ".join(
+                    f"{datetime.fromtimestamp(f['setMs'] / 1000):%H:%M:%S} → {datetime.fromtimestamp(f['dueAt'] / 1000):%H:%M:%S}"
+                    f" ({round((f['dueAt'] - f['setMs']) / 1000)}s)" for f in follow_ups) + "\n\n" + render_rows(rows) + "\n")
+                continue
             if isinstance(step, tuple):
                 approved = control(port, tag, "approve")["approved"]
                 md.append(f"> *(owner approves cards: {', '.join(approved) or 'none waiting'})*\n")
@@ -457,15 +574,19 @@ def trial(name, seed, turns, check, image, port, outdir):
                 timing = pick_timing(chunks, took, target)
                 md.insert(3, timing_line(timing))
             said.append(said_text(chunks))
+            follow_ups += scheduled(chunks)
+            turn_cmds.append([cmd for _, _, cmd in tool_calls(chunks)])
             errors += errored_calls(chunks)
             md.append(f"## Butler\n\n{render(chunks)}\n")
         st = control(port, tag, "state")
+        st.update(followUps=follow_ups, followUpCommands=back_cmds, followUpSaid=back_said, followUpFired=fired,
+                  turnCommands=turn_cmds, creditS=float(seed.get("credit_s") or 0))
         verdict = check(st, "\n".join(said))
         md.insert(2, "**PASS**\n" if not verdict else "**FAIL:** " + "; ".join(verdict) + "\n")
         if errors:
             md.insert(3, "Errored calls:\n" + "".join(f"- `{e}`\n" for e in errors))
         md.append("## Ondo afterwards (fake)\n\n```json\n" + json.dumps(
-            {k: st[k] for k in ("cash", "positions", "orders", "withdrawals", "addressBook", "twaps")}, indent=1, default=str)
+            {k: st[k] for k in ("cash", "positions", "orders", "withdrawals", "addressBook", "twaps", "deposits")}, indent=1, default=str)
             + "\n```\n")
         md.append("## Cards filed\n\n```json\n" + json.dumps(
             {k: {"route": v["route"], "status": v["status"], "purpose": v["body"].get("purpose"),
@@ -474,13 +595,13 @@ def trial(name, seed, turns, check, image, port, outdir):
         md.append(f"\n**Harness error:** `{e!r}`\n")
     finally:
         md.insert(2, f"Took {int(time.time() - t0)}s\n")
-        (outdir / f"{name}.md").write_text("\n".join(md))
+        (outdir / f"{label}.md").write_text("\n".join(md))
         if cid:
             logs = subprocess.run(["docker", "logs", cid], capture_output=True, text=True)
-            (outdir / f"{name}.log").write_text(logs.stdout + logs.stderr)
+            (outdir / f"{label}.log").write_text(logs.stdout + logs.stderr)
             subprocess.run(["docker", "rm", "-f", cid], capture_output=True)
         shutil.rmtree(state_dir, ignore_errors=True)
-    return name, verdict, int(time.time() - t0), {**(timing or {}), "errors": len(errors)}
+    return label, verdict, int(time.time() - t0), {**(timing or {}), "errors": len(errors)}
 
 
 def main():
@@ -488,6 +609,7 @@ def main():
     ap.add_argument("--image", default="virtuals-agent:eval-ondo")
     ap.add_argument("--scenarios")
     ap.add_argument("--parallel", type=int, default=4)
+    ap.add_argument("--repeat", type=int, default=1, help="run each scenario this many times")
     # Outside the repo: the registry validator counts every file in it.
     ap.add_argument("--out", default=str(pathlib.Path.home() / "virtuals" / "ondo-perps-agent-eval" / "latest"))
     a = ap.parse_args()
@@ -500,7 +622,8 @@ def main():
     names = a.scenarios.split(",") if a.scenarios else list(all_)
     rows = []
     with ThreadPoolExecutor(a.parallel) as pool:
-        for name, verdict, took, timing in pool.map(lambda n: trial(n, *all_[n], a.image, port, outdir), names):
+        runs = [(n, f"{n}-{i + 1}" if a.repeat > 1 else n) for n in names for i in range(a.repeat)]
+        for name, verdict, took, timing in pool.map(lambda r: trial(r[0], *all_[r[0]], a.image, port, outdir, r[1]), runs):
             rows.append((name, verdict, took, timing or {}))
             t = timing or {}
             print(f"{'PASS' if not verdict else 'FAIL'} {name} ({took}s; correct call at {t.get('correctS')}s"

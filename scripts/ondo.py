@@ -2366,6 +2366,70 @@ def deposits(owner):
     return {"count": len(rows), "deposits": rows[:20]}
 
 
+WAIT_EVERY_S = 15
+WAIT_TIMEOUT_S = 900
+# The bridge keeps under 1% on the way in, so the deposit Ondo lists is a little under the send; and the
+# send may be the owner's figure plus the 1% that makes it arrive whole.
+WAIT_MATCH = (D("0.97"), D("1.02"))
+
+
+def wait_deposit_start(owner, amount, timeout):
+    """Start the waiter in its own session, so it outlives this command and the turn, and answer
+    its pid for `follow_up` to watch: Butler comes back when it exits."""
+    usdc = _positive(amount, "--amount")
+    secs = int(_positive(timeout, "--timeout"))
+    os.makedirs(HOME, mode=0o700, exist_ok=True)
+    log = os.path.join(HOME, f"deposit-wait-{int(time.time())}.json")
+    with open(log, "w") as out:
+        proc = subprocess.Popen([sys.executable, os.path.abspath(__file__), "wait-deposit", "--owner", owner,
+                                 "--amount", str(usdc), "--timeout", str(secs), "--foreground"],
+                                stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT, start_new_session=True)
+    return {"pid": proc.pid, "log": log, "timeoutS": secs,
+            "next": f"call follow_up with pid {proc.pid} and `at` {secs // 60 + 1} minutes from now, then end the "
+                    "turn; it exits when Ondo credits the deposit. Back, read `account`; if the money is not in, `cat` "
+                    "this log for what the wait saw"}
+
+
+def wait_deposit(owner, amount, timeout, every=WAIT_EVERY_S, now=time.time, sleep=time.sleep):
+    """Read `deposits` every few seconds until the deposit of about `amount` is credited or fails,
+    or `timeout` passes. Only reads, on the API key already kept: it never signs in, makes a key or
+    writes the vault, so it is safe beside the turn's own commands."""
+    usdc = _positive(amount, "--amount")
+    started = now()
+    deadline = started + float(timeout)
+    key = _account_signed_in(owner).get("apiKey")
+    if not key:
+        return {"status": "unreadable", "why": "no API key kept for this account"}
+    settled, seen = None, None
+    while True:
+        try:
+            rows = _http("GET", "/v1/wallet/deposits", api_key=key) or []
+        except ApiError as e:
+            if e.status in (401, 403):
+                return {"status": "unreadable", "why": str(e)[:200]}
+            rows = None
+        except (OSError, ValueError):
+            rows = None
+        if rows is not None:
+            if settled is None:
+                # Settled before the wait began, and older than it: an earlier deposit, not this one.
+                settled = {d.get("txid") for d in rows if d.get("status") != "pending"
+                           and (_fill_time(d.get("time")) or 0) < started - 600}
+            mine = [d for d in rows if d.get("txid") not in settled
+                    and usdc * WAIT_MATCH[0] <= D(str(d.get("size") or 0), "size") <= usdc * WAIT_MATCH[1]]
+            if mine:
+                d = max(mine, key=lambda r: _fill_time(r.get("time")) or 0)
+                seen = {"amountUsd": _f(d.get("size")), "status": d.get("status"), "txid": d.get("txid"),
+                        "confirmations": (f"{d.get('currentConfirmations')}/{d.get('requiredConfirmations')}"
+                                          if d.get("requiredConfirmations") is not None else None)}
+                if d.get("status") != "pending":
+                    word = "credited" if d.get("status") in ("confirmed", "complete", "completed") else "failed"
+                    return {"status": word, "deposit": seen, "waitedS": int(now() - started)}
+        if now() >= deadline:
+            return {"status": "timeout", "deposit": seen, "waitedS": int(now() - started)}
+        sleep(every)
+
+
 def _is_withdrawal_address(owner):
     book = (call(owner, "GET", "/v1/wallet/address_book") or {}).get("addressBook") or []
     return any(str(e.get("withdrawalAddress", "")).lower() == owner for e in book)
@@ -2982,6 +3046,10 @@ def main(argv):
 
     for name in ("status", "account", "deposits", "withdrawals"):
         owned(name)
+    wd = owned("wait-deposit")
+    wd.add_argument("--amount", required=True, help="the dollars sent, as in the deposit card")
+    wd.add_argument("--timeout", default=str(WAIT_TIMEOUT_S), help="seconds to wait at most")
+    wd.add_argument("--foreground", action="store_true", help=argparse.SUPPRESS)
     owned("login").add_argument("--accept-terms", action="store_true")
     cf = owned("confirm")
     cf.add_argument("--key", required=True)
@@ -3156,6 +3224,10 @@ def _run(a, owner):
         return deposit_plan(owner, a.amount)
     if a.cmd == "deposits":
         return deposits(owner)
+    if a.cmd == "wait-deposit":
+        if a.foreground:
+            return wait_deposit(owner, a.amount, a.timeout)
+        return wait_deposit_start(owner, a.amount, a.timeout)
     if a.cmd == "ready":
         return ready(owner, a.need, a.deposit, a.key, a.accept_terms)
     if a.cmd == "position":

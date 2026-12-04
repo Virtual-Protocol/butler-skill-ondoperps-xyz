@@ -36,7 +36,7 @@ Run the ask's first command at once. Read a reference only when a step names it.
 5. **Figures come only from this turn's reads.** Never compute a size, a price, a fee or
    a liquidation price. An unreadable account is not an empty one.
 6. Sizes are in the asset ("1.62 NVDA").
-7. Never run two helper commands at once.
+7. Never run two helper commands at once (`wait-deposit` aside).
 8. **Asked for now, fund then trade runs in chat**, never as a duty: on the owner's
    wallet, in order, a card each; say so first. What they ask to run by itself is a
    duty (Duty usage).
@@ -84,9 +84,10 @@ Run the ask's first command at once. Read a reference only when a step names it.
    acp trade --token-in usdc --amount-in <amountUsd> --token-out usdc --chain-out 1 --recipient <depositAddress> --idempotency-key <KEY>:deposit
    ```
 
-   The bridge keeps under 1%; for an exact figure, send 1% more. Once confirmed (step 10),
-   `deposits`: `pending` with `confirmations` rising is on its way, several minutes; then
-   `account` until `availableUsd` rises. Only this turn's address; never without `--recipient`.
+   The bridge keeps under 1%; for an exact figure, send 1% more. Once the card is
+   `confirmed` (step 10), not before: `wait-deposit --amount <amountUsd>`, then `follow_up`
+   as its `next` says; the note: quote and ask, never open.
+   Only this turn's address; never without `--recipient`.
 
 4. [ADAPT] Quote it with the owner's own numbers; it prepares nothing:
 
@@ -129,7 +130,7 @@ Run the ask's first command at once. Read a reference only when a step names it.
    python3 "${BEVO_SKILLS_DIR:-$HOME/skills}/ondoperps-xyz/scripts/ondo.py" cancel --market <market> --key <KEY>:cancel
    ```
 
-   Several orders rest there: it lists them; ask which, then `cancel --order-id <id>`.
+   Several resting: it lists them; ask which, then `cancel --order-id <id>`.
 
    `stops --clear` removes both; `--quantity` or `--percent` covers part. A stop closes the position at the market once
    the mark price reaches it; a fast market can lose more: say so.
@@ -155,7 +156,7 @@ Run the ask's first command at once. Read a reference only when a step names it.
 
 9. [FIXED] The approval card. Steps 5 to 8 answer `needsApproval: true`: nothing has
    happened yet. Run its `card` line exactly as given, and say what the card does; it
-   lapses after 30 minutes. When the owner says they approved, run its `check` line: on
+   lapses after 30 minutes. Once they say they approved, run its `check` line: on
    `confirmed`, run its `confirm` line with `approvalOutcome.signature` for
    `<SIGNATURE>`. Never retype the key.
 
@@ -185,19 +186,19 @@ when the owner asks: "On the main wallet" there.
 
 ## Idempotency and retries
 
-One key per errand, such as `op:nvda:long:1`, with each step's suffix as shown. On an error, a timeout or
+One key per errand (`op:nvda:long:1`), each step's suffix as shown. On an error, a timeout or
 an unclear answer, **do not re-run** an `acp trade` or a signing card: a
 second one spends or asks twice. Look it up as in step 10.
 
 `confirm` may run again **only with the same `--key` and signature**: what that key
 already placed comes back `replayed: true`, and nothing new is sent.
-Never change the key to "try again" after an unclear answer; ask Ondo first:
+Never change the key to retry after an unclear answer; ask Ondo first:
 
 ```sh
 python3 "${BEVO_SKILLS_DIR:-$HOME/skills}/ondoperps-xyz/scripts/ondo.py" order --key <KEY>:open
 ```
 
-`found: false` - nothing was placed under it. A new attempt the owner asks for is a new
+`found: false` - nothing was placed under it. A new attempt they ask for is a new
 quote, a new yes and a new key.
 
 ## Failure handling

@@ -2012,5 +2012,101 @@ class MoneyTest(OndoTest):
         self.assertEqual(self.fake.posts("/v1/wallet/deposit_address/list"), [])
 
 
+class WaitDepositTest(OndoTest):
+    def setUp(self):
+        super().setUp()
+        self.signed_in()
+        self.rows = []          # what `deposits` answers, read by read
+        self.reads = 0
+        self.clock = [1_800_000_000.0]
+        real = self.ondo._http
+
+        def http(method, path, body=None, **kw):
+            if path == "/v1/wallet/deposits":
+                self.reads += 1
+                got = self.rows[min(self.reads - 1, len(self.rows) - 1)] if self.rows else []
+                if isinstance(got, Exception):
+                    raise got
+                return got
+            return real(method, path, body, **kw)
+        self.ondo._http = http
+        self.vault_cmds = []
+        vault = self.ondo._vault
+        self.ondo._vault = lambda cmd, *a, **k: (self.vault_cmds.append(cmd), vault(cmd, *a, **k))[1]
+
+    def wait(self, amount="20.20", timeout=900):
+        def sleep(s):
+            self.clock[0] += s
+        return self.ondo.wait_deposit(OWNER, amount, timeout, now=lambda: self.clock[0], sleep=sleep)
+
+    def row(self, status, size="20.10", at=None, txid="0xnew", confs=None):
+        return {"size": size, "coin": "USDC", "status": status, "time": int((at or self.clock[0]) * 1000),
+                "chainId": 1, "currentConfirmations": confs, "requiredConfirmations": 14, "txid": txid}
+
+    def test_waits_through_pending_until_ondo_credits_it(self):
+        self.rows = [[], [self.row("pending", confs=3)], [self.row("pending", confs=12)], [self.row("confirmed", confs=14)]]
+        got = self.wait()
+        self.assertEqual(got["status"], "credited")
+        self.assertEqual((got["deposit"]["amountUsd"], got["deposit"]["confirmations"]), (20.1, "14/14"))
+        self.assertEqual((self.reads, got["waitedS"]), (4, 45))
+
+    def test_only_reads_on_the_kept_key_and_never_writes_the_vault(self):
+        self.rows = [[self.row("confirmed")]]
+        self.wait()
+        self.assertNotIn("set", self.vault_cmds)
+        self.assertEqual({c[0] for c in self.fake.calls}, set())
+
+    def test_an_older_settled_deposit_of_the_same_size_is_not_this_one(self):
+        old = self.row("confirmed", at=self.clock[0] - 3600, txid="0xold")
+        self.rows = [[old], [old, self.row("pending")], [old, self.row("confirmed")]]
+        self.assertEqual(self.wait()["status"], "credited")
+        self.assertEqual(self.reads, 3)
+        self.rows = [[old]]
+        self.reads = 0
+        got = self.wait(timeout=60)
+        self.assertEqual((got["status"], got["deposit"]), ("timeout", None))
+
+    def test_a_deposit_of_another_size_is_not_this_one(self):
+        self.rows = [[self.row("confirmed", size="5")]]
+        self.assertEqual(self.wait(timeout=30)["status"], "timeout")
+
+    def test_the_owners_figure_matches_a_send_with_the_extra_percent(self):
+        self.rows = [[self.row("confirmed", size="20.0990")]]
+        self.assertEqual(self.wait(amount="20")["status"], "credited")
+
+    def test_a_failed_deposit_and_a_refused_key_end_the_wait(self):
+        self.rows = [[self.row("pending")], [self.row("failed")]]
+        self.assertEqual(self.wait()["status"], "failed")
+        self.rows, self.reads = [self.ondo.ApiError("unauthorized", "bad key", 401)], 0
+        self.assertEqual(self.wait()["status"], "unreadable")
+
+    def test_a_rate_limit_or_a_dropped_read_is_waited_out(self):
+        self.rows = [self.ondo.ApiError("rate_limited", "slow down", 429), OSError("reset"), [self.row("confirmed")]]
+        self.assertEqual(self.wait()["status"], "credited")
+
+    def test_start_detaches_the_waiter_and_answers_its_pid(self):
+        started = []
+
+        class Proc:
+            pid = 4242
+
+        def popen(argv, **kw):
+            started.append((argv, kw))
+            return Proc()
+        real = self.ondo.subprocess.Popen
+        self.ondo.subprocess.Popen = popen
+        try:
+            got = self.run_cli("wait-deposit", "--amount", "20.20")
+        finally:
+            self.ondo.subprocess.Popen = real
+        argv, kw = started[0]
+        self.assertEqual((got["pid"], got["timeoutS"]), (4242, 900))
+        self.assertTrue(kw["start_new_session"])
+        self.assertEqual(argv[2:], ["wait-deposit", "--owner", OWNER.lower(), "--amount", "20.20", "--timeout", "900",
+                                    "--foreground"])
+        self.assertTrue(got["log"].startswith(self.tmp.name))
+        self.assertIn("follow_up with pid 4242", got["next"])
+
+
 if __name__ == "__main__":
     unittest.main()

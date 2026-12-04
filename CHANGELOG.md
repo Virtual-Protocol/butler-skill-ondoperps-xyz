@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+- New `wait-deposit --amount <USD>`: starts a background waiter that reads `deposits` every 15
+  seconds and exits once Ondo credits that deposit (`credited`), it fails (`failed`), 15 minutes
+  pass (`timeout`) or the account cannot be read (`unreadable`). It answers the waiter's `pid`, a
+  `log` and `next` at once. It reads only on the API key already kept: it never signs in, makes a
+  key or writes the vault, so it may run beside the turn's own commands. A deposit is matched by
+  amount (97% to 102% of `--amount`), and a deposit already settled before the wait began is never
+  taken for this one. Tests: `WaitDepositTest`.
+- After a deposit card is confirmed, Butler starts `wait-deposit` and sets one follow-up on its
+  `pid`, so it comes back as soon as Ondo credits the money, reads `account`, and carries on with
+  what the owner asked next. That follow-up quotes and asks; it never opens a trade. Before, Butler
+  chose its own wait (7 minutes in one chat). Agent eval, 10 trials: back 1 to 16 seconds after the
+  credit, one follow-up each, no open filed. A live deposit (3 USDC from Ethereum, 2026-12-04) was
+  credited 168 seconds after its card was approved, and the waiter exited 2 seconds later.
+- The agent eval gained `deposit-wait` and `deposit-wait-slow` (the fake holds a deposit `pending`
+  for `credit_s`), a `("wait", seconds)` step that follows the chat's follow-ups, and `--repeat`.
 - `ondo-coin-hedge` says how it is doing while it runs. Its status line reads
   `Funding $0.37 · net $-0.11 · check in 1 min`: the funding Ondo reports the short has received
   since it opened (`position`'s `fundingUsd`), and what the duty holds against what it held before

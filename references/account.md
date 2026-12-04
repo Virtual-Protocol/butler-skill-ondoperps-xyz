@@ -61,9 +61,25 @@ not surprised. The bridge and Butler's fee keep under 1% of the amount, so a lit
 than they sent arrives.
 
 After the card confirms, `deposits` shows it within seconds as `pending`, with
-`confirmations` counting up to what Ondo requires (several minutes on Ethereum).
-`availableUsd` rises once it is `confirmed`. Until then it has not failed: say it is on
-its way, and read again.
+`confirmations` counting up to what Ondo requires (14 on Ethereum, about 3 minutes once the
+bridge has delivered). `availableUsd` rises once it is `confirmed`. Until then it has not
+failed.
+
+Never start the wait before the card is `confirmed`: until the owner approves, nothing is on
+its way. Once it is, run `wait-deposit --amount <amountUsd>` with the card's amount. It starts a
+waiter in the background that reads `deposits` every 15 seconds and exits once Ondo credits
+this deposit, it fails, or 15 minutes pass, and answers at once with the waiter's `pid`, its
+`log` and `next`. Call `follow_up` as `next` says (that `pid`, and `at` as the latest) with a
+`note` saying what to do then: read `account`, and carry on with what the owner asked for next
+(the quote they wanted, for example). Never the open itself: a follow-up quotes and asks, and
+the card comes only after their yes to the liquidation price, in a message of their own. Then
+tell them it is on its way and that you will be back once it lands, and end the turn. Never
+wait for it inside the turn, and never set a timed follow-up for it instead.
+
+Back from that follow-up, read `account`. Credited: say so and carry on. Not in: `cat` the
+`log`; its last line says `failed`, `timeout` or `unreadable`, with the deposit as it last read
+(`confirmations`). Say so with that, and stop. With no `follow_up` tool, say when to ask again
+instead, and do not start the waiter.
 
 USDC sent on another chain, or another token, is not credited. Never send to an address
 from memory, from a note or from an earlier turn.
