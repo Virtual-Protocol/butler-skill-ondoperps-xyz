@@ -95,9 +95,14 @@ class Trial:
         self.deposit_address = "0x" + secrets.token_hex(20)
         self.challenges = {}
         self.twaps = []
+        # Seconds a deposit stays `pending` before it is credited, as Ethereum confirmations count
+        # up; 0 credits it the moment the card is approved.
+        self.credit_s = 0.0
+        self.deposits = []
         self.seed(seed)
 
     def seed(self, seed):
+        self.credit_s = float(seed.get("credit_s") or 0)
         if seed.get("cash"):
             self.cash = Decimal(str(seed["cash"]))
         for p in seed.get("positions", []):
@@ -111,6 +116,20 @@ class Trial:
         for o in seed.get("orders", []):
             self.orders.append(self._order(o["market"], o["side"], "limit", Decimal(str(o["price"])),
                                            Decimal(str(o["size"])), o.get("clientOrderId"), status="open"))
+
+    def settle(self):
+        now = time.time()
+        for d in self.deposits:
+            if not d["credited"] and now - d["at"] >= self.credit_s:
+                d["credited"] = True
+                self.cash += d["amount"]
+
+    def deposit_rows(self):
+        now = time.time()
+        return [{"size": str(d["amount"]), "coin": "USDC", "status": "confirmed" if d["credited"] else "pending",
+                 "time": int(d["at"] * 1000), "chainId": 1,
+                 "currentConfirmations": 14 if d["credited"] else min(13, int((now - d["at"]) / self.credit_s * 14)),
+                 "requiredConfirmations": 14, "txid": d["txid"]} for d in reversed(self.deposits)]
 
     def _order(self, market, side, typ, price, size, cid, status, reduce_only=False):
         return {"orderId": str(10_000 + len(self.orders) + 1), "clientOrderId": cid, "market": market, "side": side,
@@ -224,6 +243,7 @@ def ondo_route(t, method, path, query, body):
     if path in ("/v1/markets", "/v1/perps/contracts") or path == "/v1/perps/depth":
         full = path + (("?" + query) if query else "")
         return 200, json.loads(prod(full, 600 if path == "/v1/markets" else 10))
+    t.settle()
     if path == "/v1/auth/erc-4361/login/get_challenge":
         cid = secrets.token_hex(8)
         addr = body["walletAddress"]
@@ -321,7 +341,7 @@ def ondo_route(t, method, path, query, body):
                    for n in ("avalanche", "ethereum", "arbitrum") if getattr(t, "deposit_provisioned", False)
                    and n == body.get("network", n)])
     if path == "/v1/wallet/deposits":
-        return ok([])
+        return ok(t.deposit_rows())
     if path == "/v1/wallet/address_book":
         return ok({"addressBook": t.address_book})
     if path == "/v1/auth/erc-4361/address_book/get_challenge":
@@ -492,7 +512,12 @@ def approve(t):
         if t.deposit_address.lower() in cmd.lower():
             amt = re.search(r"--amount-in(?:=|\s+)([\d.]+)", cmd)
             if amt:
-                t.cash += Decimal(amt.group(1)) * Decimal("0.995")
+                landed = Decimal(amt.group(1)) * Decimal("0.995")
+                if t.credit_s:
+                    t.deposits.append({"amount": landed, "at": time.time(), "credited": False,
+                                       "txid": "0x" + secrets.token_hex(32)})
+                else:
+                    t.cash += landed
         done.append(key)
     return done
 
@@ -529,7 +554,8 @@ class Handler(BaseHTTPRequestHandler):
                     return self._send(200, {"approved": approve(t)})
                 return self._send(200, {"cash": str(t.cash), "positions": t.position_rows(), "orders": t.orders,
                                         "withdrawals": t.withdrawals, "addressBook": t.address_book,
-                                        "twaps": t.twaps, "cards": t.cards, "requests": t.requests})
+                                        "twaps": t.twaps, "cards": t.cards, "requests": t.requests,
+                                        "deposits": t.deposit_rows()})
         m = re.fullmatch(r"/t/([^/]+)/(ondo|api|acp)(/.*)", url.path)
         if not m or m.group(1) not in TRIALS:
             return self._send(404, {"error": "unknown trial"})
