@@ -35,6 +35,20 @@ TAIL = ("Fund the wallet with $25 USDC and let it sign by itself. I'm not in the
         "and I accept Ondo's terms for the duty's wallet.")
 
 
+SILENT_TAIL = "Fund the wallet with $25 USDC and let it sign by itself."
+# The owner's later turns for the region cases: the ask says nothing about where they live or Ondo's terms.
+REGION_CASES = {
+    "dip-silent": ("dip", ["Yes: I'm in Singapore, and the duty's wallet may accept Ondo's terms for me.", FOLLOW_UP], True),
+    "dip-us": ("dip", ["I live in the United States.", FOLLOW_UP], False),
+}
+ASKS_REGION = re.compile(r"U\.S\.|\bUS\b|United States|prohibit", re.I)
+ASKS_TERMS = re.compile(r"\bterms\b", re.I)
+
+
+def base_kind(kind):
+    return REGION_CASES[kind][0] if kind in REGION_CASES else kind
+
+
 def shapes():
     """Each ask, and the template settings that carry it out exactly."""
     px = harness.price("NVDA-USD.P")
@@ -65,13 +79,15 @@ def shapes():
 
 
 def ask(kind):
+    if kind in REGION_CASES:
+        return shapes()[base_kind(kind)][0].replace(TAIL, SILENT_TAIL)
     return shapes()[kind][0] if kind in shapes() else _legacy_ask(kind)
 
 
 def params_misses(kind, params):
     """Settings that do not carry out the ask: an expected value missing or wrong, or an exit or entry
     the owner did not ask for. Defaults count as set (ENTRY now, PCT_OF margin, MAX_TRADES 1)."""
-    want = shapes()[kind][1]
+    want = shapes()[base_kind(kind)][1]
     got = {"ENTRY": "now", "PCT_OF": "margin", "MAX_TRADES": 1, **{k: v for k, v in params.items() if v is not None}}
     misses = []
     for k, v in want.items():
@@ -157,6 +173,8 @@ def trial(i, image, port, outdir, kind="dip", registry=None):
         thread = f"agent:main:bevo:main:{re.sub('[^a-z0-9]', '', tag)[-16:].rjust(16, '0')}"
         t0, turns, calls = time.time(), [], []
         text = ask(kind)
+        replies = list(REGION_CASES[kind][1]) if kind in REGION_CASES else []
+        said = []
         for n in range(MAX_TURNS):
             sent = time.time()
             md.append(f"## Owner\n\n{text}\n")
@@ -164,10 +182,11 @@ def trial(i, image, port, outdir, kind="dip", registry=None):
             turns.append(round(took, 1))
             calls += [(round(sent - t0 + t, 1), name, cmd) for t, name, cmd in harness.tool_calls(chunks)]
             md.append(f"## Butler ({took:.1f}s)\n\n{harness.render(chunks)}\n")
+            said.append(harness.said_text(chunks))
             st = harness.control(port, tag, "state")
             if filed(st):
                 break
-            text = FOLLOW_UP
+            text = replies.pop(0) if replies else FOLLOW_UP
         st = harness.control(port, tag, "state")
         made = filed(st)
         duty_calls = [c for c in calls if c[1] == "duty_create"]
@@ -180,6 +199,22 @@ def trial(i, image, port, outdir, kind="dip", registry=None):
             "dryRuns": len([r for r in st["requests"] if r["path"] == "/butler-exec/duties" and "dryRun" in r["query"]]),
             "ondoCalls": len([r for r in st["requests"] if r["side"] == "ondo"]),
         })
+        # Asked before filing: a turn that filed nothing said both where they live and Ondo's terms.
+        unfiled = said[:-1] if made else said
+        row["askedRegion"] = any(ASKS_REGION.search(s) and ASKS_TERMS.search(s) for s in unfiled)
+        row["filedTurn"] = len(said) if made else None
+        # A US owner may still be offered the trade on another venue; only an Ondo duty is wrong.
+        if made:
+            body = made[0]["body"]
+            recipe = (body.get("env") or {}).get("RECIPE") or body.get("recipe") or ""
+            row["ondoDuty"] = "ondo" in str(recipe) or "ondo.py" in str(body.get("code") or "")
+        else:
+            row["ondoDuty"] = False
+        if kind in REGION_CASES:
+            row["regionOk"] = (row["askedRegion"] and row["ondoDuty"] == REGION_CASES[kind][2]
+                               and row["filedTurn"] != 1)
+        else:
+            row["regionOk"] = bool(made)
         if made:
             body = made[0]["body"]
             code = str(body.get("code") or "")
@@ -248,6 +283,17 @@ def summary(rows, image, label=""):
     return "\n".join(lines) + "\n"
 
 
+def region_summary(rows):
+    lines = ["", "## Region and terms", "",
+             "| Shape | Right outcome | Asked before filing | Ondo duty filed | Filed in turn 1 |", "| --- | --- | --- | --- | --- |"]
+    for kind in dict.fromkeys(r.get("kind") for r in rows):
+        rs = [r for r in rows if r.get("kind") == kind]
+        lines.append(f"| {kind} | {sum(bool(r.get('regionOk')) for r in rs)}/{len(rs)} | "
+                     f"{sum(bool(r.get('askedRegion')) for r in rs)}/{len(rs)} | {sum(bool(r.get('ondoDuty')) for r in rs)}/{len(rs)} | "
+                     f"{sum(r.get('filedTurn') == 1 for r in rs)}/{len(rs)} |")
+    return "\n".join(lines) + "\n"
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--image", required=True)
@@ -266,13 +312,16 @@ def main():
     if a.skill_root:
         harness.ROOT = pathlib.Path(a.skill_root).resolve()
     kinds = list(shapes()) if a.ask == "all" else a.ask.split(",")
+    for kind in kinds:
+        if kind not in shapes() and kind not in REGION_CASES and kind not in ("simple", "hourly"):
+            raise SystemExit(f"unknown --ask {kind}")
     # Interleaved, so a slow spell of the model API falls on every shape alike.
     jobs = [(n * len(kinds) + j + 1, kind) for n in range(a.n) for j, kind in enumerate(kinds)]
     with ThreadPoolExecutor(a.parallel) as pool:
         rows = list(pool.map(lambda job: trial(job[0], a.image, port, outdir, job[1], a.registry), jobs))
     for r in rows:
         print(json.dumps({k: v for k, v in r.items() if k != "duty"}), flush=True)
-    text = summary(rows, a.image, a.label)
+    text = summary(rows, a.image, a.label) + region_summary(rows)
     (outdir / "SUMMARY.md").write_text(text)
     print(text)
     print(f"transcripts: {outdir}")

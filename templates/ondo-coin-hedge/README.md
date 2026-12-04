@@ -39,7 +39,7 @@ The owner hears these before agreeing: opening and closing cost about 1.3% of th
 it Butler's fee on the two coin swaps, so it takes about six weeks of funding and rewards to earn
 back and a shorter run loses money; Ondo can liquidate the short if the price doubles while the duty
 is not running; the coin for BTC is cbBTC, a wrapped token that can trade away from BTC; funding can
-turn against shorts; Ondo is not for people in the U.S. or other places it prohibits; and Ondo's
+turn against shorts; and Ondo's
 rewards rules ban wash trading and "gaming", let Ondo withhold or claw back rewards, and can end at
 any time.
 

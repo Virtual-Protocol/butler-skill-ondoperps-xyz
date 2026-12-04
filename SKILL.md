@@ -176,13 +176,13 @@ there "my Ondo positions" is `account` (step 1).
 
 ### Duty usage
 
-Open now or at a price, close at a gain, stop or time, N times: the `ondo-trade`
-template when `recipe_search` finds it, no code; `ONDO_SCRIPTS` is what
-`echo "${BEVO_SKILLS_DIR:-$HOME/skills}/ondoperps-xyz/scripts"` prints.
+Every Ondo duty first asks: "Are you outside the U.S. and other places Ondo prohibits, and may
+the duty's wallet accept Ondo's terms for you?" Only a plain yes (or an ask saying both) files
+it.
 
-Any other Ondo duty: read `references/duty.md` first. Its own new wallet and
-`"autoExecute": true`, on the owner's yes to its rules; then no cards. The main wallet only
-when the owner asks: "On the main wallet" there.
+Open now or at a price, close at a gain, stop or time, N times: the `ondo-trade` template
+when `recipe_search` finds it, no code; else `references/duty.md` first. Own new wallet and
+`"autoExecute": true` (main wallet only if asked); then no cards.
 
 ## Idempotency and retries
 
