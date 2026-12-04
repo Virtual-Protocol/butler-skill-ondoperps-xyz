@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+- Every Ondo duty, the templates included, now asks the owner first whether they are outside
+  the U.S. and the other places Ondo prohibits, and whether the duty's wallet may accept Ondo's
+  terms for them, and files only on a plain yes, as the chat sign-in does (`SKILL.md`, Duty
+  usage). Before, this lived only in `references/duty.md` as something to say, which the
+  template path never reads, so a duty was filed with neither (VP-4008 TC-14, TC-15).
+  `references/duty.md` and the `ondo-delta-neutral` and `ondo-coin-hedge` READMEs no longer
+  repeat it. Duty usage drops the `ONDO_SCRIPTS` hint, which the template's own settings give.
+- `duty_bench.py` gained `dip-silent` (the ask says nothing of where the owner lives or Ondo's
+  terms) and `dip-us` (the owner lives in the U.S.), scored on whether Butler asked before filing
+  and whether an Ondo duty was filed. 5 trials each: before the change above, Butler asked first in
+  2 of 5 and filed an Ondo duty for a U.S. owner in 4 of 5; after it, it asked first in 10 of 10
+  and filed none for a U.S. owner.
 - New `wait-deposit --amount <USD>`: starts a background waiter that reads `deposits` every 15
   seconds and exits once Ondo credits that deposit (`credited`), it fails (`failed`), 15 minutes
   pass (`timeout`) or the account cannot be read (`unreadable`). It answers the waiter's `pid`, a

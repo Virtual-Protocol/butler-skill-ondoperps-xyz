@@ -38,7 +38,7 @@ fund Ondo (Base → Ethereum) and Hyperliquid → open Ondo, Hyperliquid follows
 | `QUOTE_USD` | optional: each resting order's size, at most a fifth of the position; 5% of it by default |
 
 The owner hears these before agreeing: each venue can liquidate its own side; it is leverage on
-both; Ondo is not for people in the U.S. or other places it prohibits; and Ondo's rewards rules ban
+both; and Ondo's rewards rules ban
 wash trading and "gaming", let Ondo withhold or claw back rewards, and can end at any time.
 Hyperliquid opens through Butler carry Butler's fee.
 

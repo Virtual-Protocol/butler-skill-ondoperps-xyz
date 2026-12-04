@@ -21,9 +21,8 @@ the duty is proposed, in the owner's own words:
 
 Butler does not choose any of these. Then say, before they agree:
 
-- the duty's wallet gets its own Ondo account, opened in its name, which accepts Ondo's
-  terms for them (`references/account-key.md`); Ondo is not for people in the U.S. or other
-  places it prohibits;
+- the duty's wallet gets its own Ondo account, opened in its name: `SKILL.md` Duty usage's
+  question, answered before it is filed;
 - the duty signs its own Ondo steps from its own wallet, with no card each time;
 - leverage in dollars, and that Ondo liquidates a position that moves far enough against
   it. The liquidation price is known only once a position is open: the duty reports it in
