@@ -119,8 +119,7 @@ A long or short with no venue named stays `acp trade`.
   sends an order twice. It closes both sides at `MAX_LOSS_PCT` (the fall in what the two accounts
   are worth together), after `RUN_DAYS`, when Hyperliquid refuses the hedge three times running,
   or once the price has moved 1 / (2 x `LEVERAGE`) from where it opened. Once a side is open it
-  never ends itself with one still open. `WEEKLY_VOLUME_USD` (off by default) rests one order at
-  the top of Ondo's book, working the Ondo side between 80% and 100% of the hedge. It does not
+  never ends itself with one still open. It does not
   withdraw: deleting the duty closes both venues out. It needs `bevo.orders` (virtuals-agent #624,
   on `dev` only as of 2026-12-01), which the hub's replay stub does not have yet. Not yet run against the live
   venues. Tests: `tests/test_template_ondo_delta_neutral.py`.

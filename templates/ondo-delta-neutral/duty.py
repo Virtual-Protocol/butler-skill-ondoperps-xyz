@@ -10,20 +10,17 @@ fill is put right by the next read and never by sending something again blind.
   close   Ondo closes and Hyperliquid follows it to nothing; the cash stays at the venues
 
 While it runs it closes both sides at the loss limit, at the end date, or once the price has moved
-far enough to take half of one side's margin. With WEEKLY_VOLUME_USD it also rests one order at
-the top of Ondo's book, working the Ondo side between 80% and 100% of the hedge.
+far enough to take half of one side's margin.
 
 Once a side is open the program never ends itself with one still open: an order that was not
 signed, a read that failed or a refusal is tried again on the next tick.
 
-Settings: ONDO_SCRIPTS, MARKET, MARGIN_USD, LEVERAGE, ONDO_SIDE, MAX_LOSS_PCT, RUN_DAYS,
-WEEKLY_VOLUME_USD, QUOTE_USD.
+Settings: ONDO_SCRIPTS, MARKET, MARGIN_USD, LEVERAGE, ONDO_SIDE, MAX_LOSS_PCT, RUN_DAYS.
 """
 
 import json
 import math
 import os
-import random
 import time
 
 import bevo
@@ -33,11 +30,7 @@ PARAMS = json.loads(os.environ.get("PARAMS") or "{}")
 DEPOSIT_OVER = 1.05      # each venue gets its margin plus this, for the bridge and the venue's fees
 HL_MIN_USD = 15          # Hyperliquid opens or adds nothing smaller
 MARGIN_LOST = 0.5        # close both once a move has taken this share of one side's margin
-BAND_LOW = 0.8           # smart volume never takes the Ondo side under this share of the hedge
-QUOTE_NEAR_BPS = 5       # a resting order further than this from the top of its side is replaced
-QUOTE_MIN_USD = 40       # 60% of it, the smallest order rested, is still over HL_MIN_USD
 SETUP_WAIT_S = 3 * 3600  # both venues funded by then, or it ends with nothing opened
-WEEK_S = 7 * 86400
 SETTLE_WAIT_S = 20
 HELPER_TIMEOUT_S = 300
 UNCLEAR_LIMIT = 10
@@ -82,10 +75,6 @@ MARGIN = setting("MARGIN_USD")
 LEVERAGE = setting("LEVERAGE", 2)
 MAX_LOSS = setting("MAX_LOSS_PCT", 3)
 RUN_DAYS = setting("RUN_DAYS")
-WEEKLY_VOLUME = setting("WEEKLY_VOLUME_USD")
-QUOTE = setting("QUOTE_USD")
-if QUOTE is None and WEEKLY_VOLUME is not None and MARGIN and LEVERAGE:
-    QUOTE = max(QUOTE_MIN_USD, 0.05 * MARGIN * LEVERAGE)
 
 
 def settings_problem():
@@ -103,14 +92,6 @@ def settings_problem():
         return "MAX_LOSS_PCT is between 0 and 100"
     if RUN_DAYS is not None and RUN_DAYS <= 0:
         return "RUN_DAYS is above 0"
-    if WEEKLY_VOLUME is None:
-        return "QUOTE_USD goes with WEEKLY_VOLUME_USD" if QUOTE is not None else None
-    if WEEKLY_VOLUME <= 0:
-        return "WEEKLY_VOLUME_USD is above 0"
-    if QUOTE < QUOTE_MIN_USD:
-        return "QUOTE_USD is at least %d" % QUOTE_MIN_USD
-    if QUOTE > (1 - BAND_LOW) * MARGIN * LEVERAGE:
-        return "an order of $%s is more than a fifth of the position: smart volume needs a bigger one" % plain(QUOTE)
     return None
 
 
@@ -149,8 +130,8 @@ def ondo(*args):
 
 
 def send_ondo(kind, *args):
-    """One order or cancel to Ondo under a key of its own. Its answer decides nothing: the next
-    read of the account does."""
+    """One order to Ondo under a key of its own. Its answer decides nothing: the next read of the
+    account does."""
     # Ondo takes a client order id of at most 64 characters; a duty id is a 36-character uuid.
     got, why = ondo(*args, "--key", "dn:%s:%s:%d" % (bevo.SERVICE_ID, kind, next_step()))
     if got is None:
@@ -159,8 +140,8 @@ def send_ondo(kind, *args):
 
 
 def read_ondo():
-    """The Ondo account: what it is worth, this market's position and the orders resting on it.
-    None when it cannot be read: an unreadable account is never taken for an empty one."""
+    """The Ondo account: what it is worth and this market's position. None when it cannot be read:
+    an unreadable account is never taken for an empty one."""
     got, why = ondo("account")
     equity = num((got or {}).get("equityUsd"))
     if equity is None:
@@ -172,9 +153,7 @@ def read_ondo():
             if size is None or not mark:
                 return unclear("Ondo position", "no size or price")
             size = abs(size) if p.get("side") == "long" else -abs(size)
-    resting = [o for o in got.get("openOrders") or []
-               if o.get("market") == ONDO_MARKET and o.get("triggerPrice") is None]
-    return {"equity": equity, "size": size, "mark": mark, "resting": resting}
+    return {"equity": equity, "size": size, "mark": mark}
 
 
 def read_hyperliquid():
@@ -293,55 +272,6 @@ def open_ondo():
     return None
 
 
-def quote(now, held, size):
-    """Smart volume: one order resting at the top of Ondo's book, walking the Ondo side down to
-    BAND_LOW of the hedge and back up. `follow` hedges whatever filled on the next tick."""
-    state = bevo.state
-    week = int((time.time() - state["started"]) // WEEK_S)
-    if week != state.get("week"):
-        if state.get("week") is not None:
-            bevo.notify("week", volume=round(state["volume"]), target=WEEKLY_VOLUME, quiet=True)
-        state.update(week=week, volume=0)
-    # The Ondo side moved since the last tick only where a resting order filled.
-    state.update(volume=state["volume"] + abs(held - state["last"]) * now["mark"], last=held)
-    # Nothing rests once the week's volume is made, or while Hyperliquid is refusing the hedge.
-    if state["volume"] >= WEEKLY_VOLUME or state.get("hl_fails"):
-        if now["resting"]:
-            send_ondo("cancel", "cancel", "--all", "--market", MARKET)
-        return
-    # Seeded by this duty and this step, so no two farms send the same size at the same moment.
-    rng = random.Random("%s:%s" % (bevo.SERVICE_ID, state.get("n")))
-    if not now["resting"]:
-        bevo.sleep(rng.uniform(1, 20))
-    book, why = ondo("market", "--market", MARKET)
-    bid, ask, step = (num((book or {}).get(name)) for name in ("bid", "ask", "sizeStep"))
-    if not bid or not ask or not step or bid >= ask:
-        bevo.log("Ondo book: %s" % (why or "no two-sided price"))
-        return
-    if now["resting"]:
-        def far(order):
-            best = bid if order.get("side") == "buy" else ask
-            return abs((num(order.get("price")) or 0) - best) > best * QUOTE_NEAR_BPS / 10000
-        if any(far(order) for order in now["resting"]):
-            send_ondo("cancel", "cancel", "--all", "--market", MARKET)
-        return  # one order at a time: the next goes in on a tick that finds none resting
-    amount = math.floor(QUOTE * rng.uniform(0.6, 1.0) / now["mark"] / step) * step
-    can_shrink = held - amount >= BAND_LOW * size - 1e-9
-    can_grow = held + amount <= size + 1e-9
-    down = bool(state.get("down", True))
-    if not (can_shrink if down else can_grow):
-        down = not down
-    if amount <= 0 or not (can_shrink if down else can_grow):
-        return
-    state["down"] = down
-    price = plain(bid if down == (ONDO_SIDE == "short") else ask)  # the top of its own side, so it rests
-    if down:
-        send_ondo("quote", "close", "--market", MARKET, "--size", plain(amount), "--limit", price)
-    else:
-        send_ondo("quote", "open", "--market", MARKET, "--side", ONDO_SIDE, "--size", plain(amount),
-                  "--leverage", str(int(LEVERAGE)), "--limit", price, "--post-only")
-
-
 def run(now, hl):
     state = bevo.state
     value, hl_size = hl
@@ -357,7 +287,7 @@ def run(now, hl):
                 return
             held = now["size"] * SIGN
         # What Ondo filled is the hedge's size, and its price is where a move is measured from.
-        state.update(size=held, last=held, entry=now["mark"])
+        state.update(size=held, entry=now["mark"])
     size = state["size"]
 
     why = None
@@ -382,23 +312,17 @@ def run(now, hl):
         worth = round(size * state["entry"], 2)
         bevo.notify("opened", side=ONDO_SIDE, size=size, price=state["entry"], position=worth,
                     margin=round(worth / LEVERAGE, 2))
-    if WEEKLY_VOLUME is None:
-        bevo.status("holding", size=held)
-        return
-    quote(now, held, size)
-    bevo.status("quoting", volume=round(state["volume"]))
+    bevo.status("holding", size=held)
 
 
 def close(now, hl):
     state = bevo.state
     value, hl_size = hl
-    if now["resting"]:
-        send_ondo("cancel", "cancel", "--all", "--market", MARKET)
-    elif now["size"]:
+    if now["size"]:
         now = trade_ondo("close", "close", "--market", MARKET)
         if now is None:
             return
-    if not now["size"] and not now["resting"] and not hl_size:
+    if not now["size"] and not hl_size:
         finish(round(now["equity"] + value, 2))
     follow(now["size"], hl_size, now["mark"])
     checks = int(state.get("closing") or 0) + 1
