@@ -18,9 +18,6 @@ fund Ondo (Base → Ethereum) and Hyperliquid → open Ondo, Hyperliquid follows
   gone, when Hyperliquid refuses the hedge three times running, or after a big move.
 - **A big move.** Once the price is 1 / (2 × `LEVERAGE`) from where the hedge opened (25% at 2x,
   10% at 5x), one side has lost half its margin: both sides are closed, clear of liquidation.
-- **Smart volume**, only with `WEEKLY_VOLUME_USD`. One order rests at the top of Ondo's book, of
-  varied size, walking the Ondo side down to 80% of the hedge and back up. A fill is hedged on
-  Hyperliquid at the next check. It stops for the week at `WEEKLY_VOLUME_USD`.
 - **End.** With both sides closed it finishes with what the two accounts hold. The cash stays at
   the venues: deleting the duty withdraws both and brings it home. Once a side is open it never
   ends with one still open: a failed step is tried again each minute, and told after ten.
@@ -34,8 +31,6 @@ fund Ondo (Base → Ethereum) and Hyperliquid → open Ondo, Hyperliquid follows
 | `ONDO_SIDE` | `short` (default) or `long`; Hyperliquid holds the other way |
 | `MAX_LOSS_PCT` | 3 by default: the fall in what the two accounts are worth together, fees and funding counted |
 | `RUN_DAYS` | optional: close after this many days |
-| `WEEKLY_VOLUME_USD` | optional: turns smart volume on, and caps its Ondo volume each week |
-| `QUOTE_USD` | optional: each resting order's size, at most a fifth of the position; 5% of it by default |
 
 The owner hears these before agreeing: each venue can liquidate its own side; it is leverage on
 both; and Ondo's rewards rules ban
@@ -46,8 +41,7 @@ Hyperliquid opens through Butler carry Butler's fee.
 
 - **Run on the main wallet, or with cards.** It finishes at once with a note.
 - **Promise rewards, or read them.** Ondo pays them weekly by its own rules; nothing here counts them.
-- **Bet on the price.** It never holds one side on purpose. The sides can differ by one resting
-  order's size until the next check, and by under $15 for longer.
+- **Bet on the price.** It never holds one side on purpose. The sides can differ by under $15.
 - **Move margin between venues, top up, or shrink.** A side that runs low ends the hedge.
 - **Withdraw.** Deleting the duty does that.
 - **Pick the market, size, leverage or direction.** Each is the owner's figure.

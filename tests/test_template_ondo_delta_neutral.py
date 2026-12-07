@@ -43,10 +43,6 @@ def args_of(words):
     return out
 
 
-def aligned(size):
-    return abs(size / STEP - round(size / STEP)) < 1e-6
-
-
 class Leg:
     """One venue's account: cash, a signed position (+ is long) and its entry price."""
 
@@ -79,10 +75,9 @@ class World:
         self.ondo, self.hl = Leg(), Leg()
         self.ready_steps = list(ready_steps)  # what `ready` answers, in turn, before Ondo's credit
         self.credited = False
-        self.resting, self.calls, self.script = [], [], {}
+        self.calls, self.script = [], {}
         self.hl_mode = "fill"                 # fill, refuse, or stuck (placed and never settled)
         self.hl_main_account = False
-        self.sizes = []                       # the Ondo side after each fill
 
     # ---- the Ondo helper ----
 
@@ -95,16 +90,6 @@ class World:
             if got is not None:
                 return got
         return getattr(self, "do_" + words[0])(args_of(words))
-
-    def ondo_fill(self, delta, price):
-        self.ondo.fill(delta, price)
-        self.sizes.append(abs(self.ondo.size))
-
-    def fill_resting(self):
-        for order in self.resting:
-            delta = order["size"] if order["side"] == "buy" else -order["size"]
-            self.ondo_fill(delta, order["price"])
-        self.resting = []
 
     def do_ready(self, a):
         out = {"ok": True, "walletScope": self.scope}
@@ -122,40 +107,20 @@ class World:
             positions.append({"market": "BTC-USD.P", "side": "long" if self.ondo.size > 0 else "short",
                               "size": self.ondo.size, "markPrice": self.mark})
         return Result(0, {"ok": True, "exists": True, "equityUsd": round(self.ondo.worth(self.mark), 2),
-                          "positions": positions, "openOrders": [dict(o) for o in self.resting]})
-
-    def do_market(self, a):
-        return Result(0, {"ok": True, "bid": self.mark - 1, "ask": self.mark + 1, "sizeStep": STEP})
+                          "positions": positions, "openOrders": []})
 
     def do_open(self, a):
         sign = 1 if a["--side"] == "long" else -1
-        if "--margin" in a:
-            size = math.floor(float(a["--margin"]) * int(a["--leverage"]) / self.mark / STEP) * STEP
-            self.ondo_fill(sign * size, self.mark)
-            return Result(0, {"ok": True, "done": True, "status": "filled", "filledSize": size})
-        assert "--post-only" in a and aligned(float(a["--size"])), a
-        return self.rest("buy" if sign > 0 else "sell", a, reduce_only=False)
+        size = math.floor(float(a["--margin"]) * int(a["--leverage"]) / self.mark / STEP) * STEP
+        self.ondo.fill(sign * size, self.mark)
+        return Result(0, {"ok": True, "done": True, "status": "filled", "filledSize": size})
 
     def do_close(self, a):
         held = self.ondo.size
-        if "--limit" in a:
-            assert aligned(float(a["--size"])) and float(a["--size"]) <= abs(held) + 1e-9, a
-            return self.rest("sell" if held > 0 else "buy", a, reduce_only=True)
         part = float(a["--size"]) if "--size" in a else abs(held) * float(a.get("--percent", 100)) / 100
         part = round(math.floor(part / STEP + 1e-6) * STEP, 8)
-        self.ondo_fill(-math.copysign(part, held), self.mark)
+        self.ondo.fill(-math.copysign(part, held), self.mark)
         return Result(0, {"ok": True, "done": True, "status": "filled", "filledSize": part})
-
-    def rest(self, side, a, reduce_only):
-        self.resting.append({"orderId": "r%d" % len(self.calls), "key": a["--key"], "market": "BTC-USD.P", "side": side,
-                             "price": float(a["--limit"]), "size": float(a["--size"]), "status": "open",
-                             "reduceOnly": reduce_only})
-        return Result(0, {"ok": True, "done": True, "status": "open"})
-
-    def do_cancel(self, a):
-        assert "--all" in a, a
-        self.resting = []
-        return Result(0, {"ok": True, "done": True})
 
     # ---- Hyperliquid ----
 
@@ -374,9 +339,7 @@ class SetupTest(unittest.TestCase):
 
     def test_bad_settings_end_before_anything_is_sent(self):
         for params, word in (({"MARKET": "NVDA"}, "MARKET"), ({"MARGIN_USD": 10}, "MARGIN_USD"),
-                             ({"LEVERAGE": 8}, "LEVERAGE"), ({"ONDO_SIDE": "flat"}, "ONDO_SIDE"),
-                             ({"QUOTE_USD": 30}, "WEEKLY_VOLUME_USD"),
-                             ({"WEEKLY_VOLUME_USD": 5000, "QUOTE_USD": 60}, "fifth")):
+                             ({"LEVERAGE": 8}, "LEVERAGE"), ({"ONDO_SIDE": "flat"}, "ONDO_SIDE")):
             world = World()
             fake = run(world, params=params)
             self.assertEqual(fake.dones[0][0], "bad_settings", params)
@@ -531,107 +494,6 @@ class KeeperTest(unittest.TestCase):
         fake = run(world, ticks=4, state=OPEN_STATE)
         self.assertEqual(len(hedges(fake)), 1)
         self.assertEqual(len(commands(world, "open")), 1)
-
-
-class SmartVolumeTest(unittest.TestCase):
-    PARAMS = {"MARGIN_USD": 3000, "WEEKLY_VOLUME_USD": 100000, "QUOTE_USD": 300}
-
-    def test_it_rests_one_reduce_only_order_at_the_bid_and_hedges_the_fill_on_the_next_tick(self):
-        world = funded(World(), each=3120.0)
-        fake = run(world, ticks=1, params=self.PARAMS, state=OPEN_STATE)
-        self.assertEqual(len(world.resting), 1)
-        order = world.resting[0]
-        # Short on Ondo at its full size: the first order buys some back, resting on the bid.
-        self.assertEqual((order["side"], order["price"], order["reduceOnly"]), ("buy", 59999.0, True))
-        self.assertTrue(0.6 * 300 / 60000 - STEP <= order["size"] <= 300 / 60000)
-        self.assertEqual(len(hedges(fake)), 1)  # the opening hedge only
-
-        world.fill_resting()
-        fake2 = run(world, ticks=0, params=self.PARAMS, state=dict(fake.state))
-        self.assertEqual(len(hedges(fake2)), 1)
-        self.assertIn("--reduce-only", hedges(fake2)[0])
-        self.assertAlmostEqual(world.ondo.size, -world.hl.size)
-        self.assertAlmostEqual(fake2.state["volume"], order["size"] * 60000, places=2)
-        self.assertEqual(fake2.statuses[-1][0], "quoting")
-
-    def test_the_ondo_side_stays_between_80_and_100_percent_and_never_rests_two_orders(self):
-        world = funded(World(), each=3120.0)
-        most = []
-
-        def each(i, w):
-            most.append(len(w.resting))
-            w.fill_resting()
-
-        fake = run(world, ticks=120, params=self.PARAMS, state=OPEN_STATE, each_tick=each)
-        size = fake.state["size"]
-        after_open = world.sizes[1:]
-        self.assertGreaterEqual(min(after_open), 0.8 * size - 1e-9)
-        self.assertLessEqual(max(after_open), size + 1e-9)
-        self.assertLess(min(after_open), 0.85 * size)     # it did walk down
-        self.assertGreater(max(after_open), 0.97 * size)  # and came back up
-        self.assertLessEqual(max(most), 1)
-        self.assertEqual(len(set(round(s, 4) for s in after_open)) > 10, True)  # varied sizes
-        # Hedged again within a tick of every fill.
-        self.assertLess(abs(world.ondo.size + world.hl.size) * 60000, 300)
-        self.assertEqual(fake.fails, [])
-
-    def test_it_stops_at_the_weekly_volume_and_starts_again_the_next_week(self):
-        world = funded(World(), each=3120.0)
-        params = {**self.PARAMS, "WEEKLY_VOLUME_USD": 500}
-        fake = run(world, ticks=30, params=params, state=OPEN_STATE, each_tick=lambda i, w: w.fill_resting())
-        self.assertGreaterEqual(fake.state["volume"], 500)
-        self.assertLess(fake.state["volume"], 500 + 300)
-        self.assertEqual(world.resting, [])
-        quotes = len(commands(world, "close")) + len(commands(world, "open")) - 1
-
-        world.clock += 7 * 86400
-        fake2 = run(world, ticks=1, params=params, state=dict(fake.state))
-        self.assertEqual([name for name, _ in fake2.notes], ["week"])
-        self.assertEqual(fake2.notes[0][1]["target"], 500)
-        self.assertEqual(fake2.state["volume"], 0)
-        self.assertEqual(len(commands(world, "close")) + len(commands(world, "open")) - 1, quotes + 1)
-
-    def test_an_order_left_far_from_the_mid_is_cancelled_and_replaced(self):
-        world = funded(World(), each=3120.0)
-        fake = run(world, ticks=1, params=self.PARAMS, state=OPEN_STATE)
-        first = world.resting[0]["price"]
-        world.mark += 100  # 17 bps: the bid it rests on is far behind now
-        fake2 = run(world, ticks=1, params=self.PARAMS, state=dict(fake.state))
-        self.assertEqual(len(commands(world, "cancel")), 1)
-        self.assertEqual(len(world.resting), 1)
-        self.assertEqual(world.resting[0]["price"], first + 100)
-
-    def test_nothing_rests_while_hyperliquid_is_refusing_the_hedge(self):
-        world = funded(World(), each=3120.0)
-        fake = run(world, ticks=1, params=self.PARAMS, state=OPEN_STATE)
-        world.fill_resting()
-        world.hl_mode = "refuse"
-        fake2 = run(world, ticks=1, params=self.PARAMS, state=dict(fake.state))  # two refusals: one short of unwinding
-        self.assertEqual(world.resting, [])
-        self.assertEqual(len(commands(world, "close")), 1)  # the first order only
-        world.hl_mode = "fill"
-        run(world, ticks=1, params=self.PARAMS, state=dict(fake2.state))
-        self.assertAlmostEqual(world.ondo.size, -world.hl.size)
-        self.assertEqual(len(world.resting), 1)
-
-    def test_two_farms_started_together_send_different_sizes(self):
-        sizes = []
-        for service in (SERVICE, "7c1d2e3f-0000-4000-8000-000000000002"):
-            world = funded(World(), each=3120.0)
-            run(world, ticks=1, params=self.PARAMS, state=OPEN_STATE, service=service)
-            sizes.append(world.resting[0]["size"])
-        self.assertNotEqual(sizes[0], sizes[1])
-
-    def test_closing_cancels_the_resting_order_before_it_closes(self):
-        world = funded(World(), each=3120.0)
-        fake = run(world, ticks=1, params=self.PARAMS, state=OPEN_STATE)
-        self.assertEqual(len(world.resting), 1)
-        world.ondo.cash -= 400
-        fake2 = run(world, ticks=3, params=self.PARAMS, state=dict(fake.state))
-        order = [c[0] for c in world.calls if c[0] in ("cancel", "close")]
-        self.assertEqual(order[-2:], ["cancel", "close"])
-        self.assertEqual((world.ondo.size, world.hl.size, world.resting), (0, 0, []))
-        self.assertEqual(fake2.dones[0][0], "closed_loss")
 
 
 if __name__ == "__main__":
