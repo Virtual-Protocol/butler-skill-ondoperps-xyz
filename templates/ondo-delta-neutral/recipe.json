@@ -1,6 +1,6 @@
 {
   "id": "ondo-delta-neutral",
-  "description": "Farm Ondo Perps rewards without a price bet: hold BTC or ETH on Ondo and the same size the other way on Hyperliquid, from the duty's own wallet, with optional resting orders for volume.",
+  "description": "Farm Ondo Perps rewards without a price bet: hold BTC or ETH on Ondo and the same size the other way on Hyperliquid, from the duty's own wallet.",
   "keywords": [
     "delta neutral",
     "delta-neutral",
@@ -15,9 +15,7 @@
     "ondo rewards",
     "ondoperps",
     "points",
-    "rewards",
-    "smart volume",
-    "volume"
+    "rewards"
   ],
   "triggers": [
     "timer"
@@ -25,7 +23,7 @@
   "keys": [
     "dn:<duty>:setup:bridge:<n>",
     "dn:<duty>:setup:deposit:<n>",
-    "dn:<duty>:<open|close|quote|cancel>:<n>",
+    "dn:<duty>:<open|close>:<n>",
     "order:<duty>:fund:<attempt>",
     "order:<duty>:hedge:<n>:<attempt>"
   ],
@@ -80,16 +78,6 @@
         "type": "number",
         "minimum": 0.01,
         "description": "Optional: close both sides after this many days. Without it the hedge is held until the loss limit or the owner ends it."
-      },
-      "WEEKLY_VOLUME_USD": {
-        "type": "number",
-        "minimum": 40,
-        "description": "Optional, off when left out: smart volume. The most Ondo volume a week to make with orders resting at the top of the book; each fill is hedged on Hyperliquid."
-      },
-      "QUOTE_USD": {
-        "type": "number",
-        "minimum": 40,
-        "description": "With WEEKLY_VOLUME_USD: the size of each resting order, at most a fifth of the position. 5% of the position by default."
       }
     }
   },
@@ -98,7 +86,6 @@
     "funding": "Funding both venues · next check {next}",
     "opening": "Opening the hedge · next check {next}",
     "holding": "Hedged {size} {MARKET} · next check {next}",
-    "quoting": "${volume} on Ondo this week · check {next}",
     "closing": "Closing both sides · next check {next}",
     "unclear": "Checking the venues · next check {next}"
   },
@@ -106,10 +93,6 @@
     "opened": {
       "text": "Hedge open: {side} {size} {MARKET} on Ondo near ${price} and the same size the other way on Hyperliquid · ${position} a side with ${margin} of your money behind each",
       "push": "Hedge open on Ondo and Hyperliquid",
-      "kind": "progress"
-    },
-    "week": {
-      "text": "This week's resting orders traded ${volume} on Ondo of the ${target} you set",
       "kind": "progress"
     },
     "closed_time": {
