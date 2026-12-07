@@ -120,49 +120,38 @@
   "status": {
     "starting": "Setting up Ondo · next check {next}",
     "waiting_funds": "Waiting for funds · next check {next}",
-    "depositing": "Deposit to Ondo sent · next check {next}",
-    "deposit_card": "Deposit to Ondo awaits your approval",
-    "crediting": "Deposit landing at Ondo · next check {next}",
-    "not_open": "{MARKET} not tradeable now · next try {next}",
+    "funding": "Moving funds into Ondo · next check {next}",
+    "approval": "Ondo setup awaits your approval",
+    "waiting_entry": "Waiting for {ENTRY} {ENTRY_PRICE} · check {next}",
+    "not_open": "{MARKET} not tradeable now · retry {next}",
     "opening": "Opening {MARKET} · next check {next}",
-    "holding": "At {pct}% · Ondo holds the target and stop · check {next}",
+    "retrying": "Open did not fill · retry {next}",
+    "holding": "{MARKET} at {pct}% · next check {next}",
     "closing": "Closing {MARKET} · next check {next}",
-    "unclear": "Checking with Ondo · next check {next}",
-    "signing_in": "Ondo sign-in awaits your approval",
-    "waiting_entry": "{MARKET} at {price} · waiting for {ENTRY} {ENTRY_PRICE} · check {next}",
-    "retrying": "Open did not fill · next try {next}",
-    "bridging": "Moving the funds to Ethereum for Ondo · next check {next}",
-    "withdrawal_address": "Adding this wallet as its Ondo withdrawal address · next check {next}"
+    "unclear": "Checking with Ondo · next check {next}"
   },
   "notes": {
-    "main_wallet": "This duty trades your own Ondo account from your main wallet",
+    "main_wallet": "Trading your own Ondo account from your main wallet",
     "deposited": {
-      "text": "Sent ${amount} USDC to Ondo · it lands in about 5 minutes",
+      "text": "Sent ${amount} USDC to Ondo · lands in about 5 min",
       "kind": "progress"
     },
     "opened": {
-      "text": "Trade {trade}: opened {SIDE} {size} {MARKET} at ${price} · a ${position} position with ${margin} of your money · Ondo liquidates it near ${liq}",
-      "push": "Ondo position opened",
+      "text": "Trade {trade}: {SIDE} {size} {MARKET} at ${price} · ${margin} margin · liquidation ${liq}",
+      "push": "Ondo trade opened",
       "kind": "progress"
     },
-    "closed": {
-      "text": "Done after {trades} trade(s) · the last closed at ${pnl}, ${total} in all · delete this duty to bring the money home",
-      "push": "Ondo trades done"
-    },
-    "closed_main": {
-      "text": "Done after {trades} trade(s) · the last closed at ${pnl}, ${total} in all · the cash stays in your Ondo account",
-      "push": "Ondo trades done"
-    },
-    "already_holding": "Your Ondo account already holds {market} · this duty opens nothing beside a position it did not open",
-    "short": "Ondo has ${available} available; a trade needs ${need} · nothing more was opened · delete this duty to bring the money home",
-    "deposit_failed": "The deposit to Ondo did not go through · {why} · nothing was opened",
-    "open_failed": "Ondo would not take the open · {why} · nothing was opened",
-    "needs_auto": "This duty's wallet does not sign by itself, so it cannot trade Ondo · file it again with auto-execute",
-    "bad_settings": "This duty cannot run: {why}",
     "closed_one": {
-      "text": "Trade {trade} closed · result ${pnl} after ${fee} in fees · {left} more to go",
+      "text": "Trade {trade} closed: ${pnl} after fees · {left} to go",
       "kind": "progress"
-    }
+    },
+    "closed": "All {trades} trade(s) done: ${total} · delete this duty to withdraw",
+    "closed_main": "All {trades} trade(s) done: ${total} · the cash stays at Ondo",
+    "already_holding": "You already hold {market} at Ondo · this duty won't trade beside it",
+    "short": "Ondo has ${available}, a trade needs ${need} · delete this duty to withdraw",
+    "not_opened": "Nothing opened · {why}",
+    "needs_auto": "This wallet can't sign by itself · file again with auto-execute",
+    "bad_settings": "Can't run: {why}"
   },
   "supersedes": [
     "ondo-trade@1"
