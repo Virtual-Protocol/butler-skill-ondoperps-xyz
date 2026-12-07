@@ -156,9 +156,11 @@ class FakeBevo(types.ModuleType):
             yield object()
 
     def status(self, name, **values):
+        assert name in RECIPE["status"], name
         self.statuses.append((name, values))
 
     def notify(self, name, quiet=False, push=None, **values):
+        assert name in RECIPE["notes"], name
         self.notes.append((name, values))
 
     def fail(self, reason):
@@ -168,6 +170,7 @@ class FakeBevo(types.ModuleType):
         self.logs.append(line)
 
     def done(self, name=None, **values):
+        assert name in RECIPE["notes"], name
         self.dones.append((name, values))
         raise Done(0)
 
@@ -295,12 +298,24 @@ class OndoTradeTest(unittest.TestCase):
         self.assertEqual(commands(ondo, "order"), [])
         self.assertIn(("not_open", {}), fake.statuses)
 
+    def test_each_setup_step_of_the_helper_shows_as_a_worded_status(self):
+        for step, shown in (("signing_in", "approval"), ("deposit_card", "approval"), ("waiting_funds", "waiting_funds"),
+                            ("depositing", "funding"), ("crediting", "funding"), ("bridging", "funding"),
+                            ("withdrawal_address", "starting"), (None, "starting")):
+            ondo = Ondo(available=0)
+            ondo.script["ready"] = [Result(0, {"status": step, "depositUsd": 25})]
+            fake = run(ondo, ticks=0)
+            self.assertEqual(fake.statuses[-1][0], shown, step)
+        ondo = Ondo(available=0)
+        ondo.script["ready"] = [Result(0, {"status": "withdrawal_address", "needsApproval": True})]
+        self.assertEqual(run(ondo, ticks=0).statuses[-1][0], "approval")
+
     def test_a_deposit_that_failed_or_a_credit_that_never_came_ends_it(self):
-        for step in ("deposit_failed", "short"):
+        for step, note in (("deposit_failed", "not_opened"), ("short", "short")):
             ondo = Ondo(available=0)
             ondo.script["ready"] = [Result(0, {"status": step, "why": "declined", "availableUsd": 0, "needUsd": 20.04})]
             fake = run(ondo, ticks=1)
-            self.assertEqual(fake.dones[-1][0], step)
+            self.assertEqual(fake.dones[-1][0], note)
             self.assertEqual(commands(ondo, "open"), [])
 
     def test_main_wallet_never_adds_to_a_position_it_did_not_open(self):
@@ -347,8 +362,6 @@ class OndoTradeTest(unittest.TestCase):
         import re
         code = DUTY.read_text()
         used = set(re.findall(r'bevo\.(?:done|notify|status)\("(\w+)"', code))
-        used |= {"deposit_failed", "short", "starting", "depositing", "crediting", "waiting_funds", "deposit_card",
-                 "signing_in", "bridging", "withdrawal_address"}
         named = set(RECIPE["notes"]) | set(RECIPE["status"])
         self.assertEqual(sorted(used - named), [])
         self.assertEqual(sorted(set(RECIPE["params"]["properties"]) - set(re.findall(r'PARAMS\.get\("(\w+)"\)', code))), [])

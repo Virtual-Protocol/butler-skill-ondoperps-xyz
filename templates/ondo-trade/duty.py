@@ -148,13 +148,24 @@ def set_up():
     status = got.get("status")
     if status == "ready":
         return True
-    if status in ("deposit_failed", "short"):
-        bevo.done(status, why=got.get("why") or "", available=got.get("availableUsd"), need=got.get("needUsd"))
+    if status == "short":
+        bevo.done("short", available=got.get("availableUsd"), need=got.get("needUsd"))
+        return False
+    if status == "deposit_failed":
+        bevo.done("not_opened", why=got.get("why") or "the deposit to Ondo failed")
         return False
     if status in ("depositing", "crediting") and not bevo.state.get("deposit_told") and got.get("depositUsd"):
         bevo.state["deposit_told"] = True
         bevo.notify("deposited", amount=got["depositUsd"], quiet=True)
-    bevo.status(status or "starting")
+    # The helper's setup steps, folded into the few lines the owner reads.
+    if status in ("signing_in", "deposit_card") or (status == "withdrawal_address" and got.get("needsApproval")):
+        bevo.status("approval")
+    elif status == "waiting_funds":
+        bevo.status("waiting_funds")
+    elif status in ("depositing", "crediting", "bridging"):
+        bevo.status("funding")
+    else:
+        bevo.status("starting")
     return False
 
 
@@ -248,7 +259,7 @@ def check_open():
     reason = pending.get("why") or "refused"
     bevo.log("open %s placed nothing: %s" % (pending["key"], reason))
     if refusals >= OPEN_REFUSALS_LIMIT:
-        bevo.done("open_failed", why=reason[:120])
+        bevo.done("not_opened", why=("Ondo refused the open: " + reason)[:160])
         return
     bevo.status("retrying")
 
@@ -293,8 +304,10 @@ def finish_trade(pos):
     bevo.log("trade %d closed: %s after %s in fees" % (done_so_far, pnl, fee))
     if done_so_far >= MAX_TRADES:
         bevo.state["finished"] = True
-        name = "closed_main" if bevo.state.get("scope") == "main" else "closed"
-        bevo.done(name, size=opened["size"], pnl=pnl, fee=fee, trades=done_so_far, total=total)
+        if bevo.state.get("scope") == "main":
+            bevo.done("closed_main", size=opened["size"], pnl=pnl, fee=fee, trades=done_so_far, total=total)
+        else:
+            bevo.done("closed", size=opened["size"], pnl=pnl, fee=fee, trades=done_so_far, total=total)
         return
     bevo.notify("closed_one", trade=done_so_far, pnl=pnl, fee=fee, left=int(MAX_TRADES) - done_so_far)
     bevo.status("waiting_entry" if ENTRY != "now" else "starting")

@@ -1,7 +1,16 @@
 # Changelog
 
-## Unreleased
+## 0.1.0
 
+First release. Perpetuals on Ondo Perps (stocks, ETFs, indices, commodities, FX, pre-IPO and
+crypto) for a Butler, used only when the owner names Ondo or a pre-IPO perp only Ondo lists.
+A long or short with no venue named stays `acp trade`.
+
+- `ondo-trade` passes butler-skills' validator, so the skill can be listed in the registry. The
+  helper's ten setup steps show as four status lines (`starting`, `waiting_funds`, `funding`,
+  `approval`), so 15 states become 11, and every status row fits 46 characters. `deposit_failed`
+  and `open_failed` become one `not_opened` note, with the reason in `why`. Every `bevo.status`
+  and `bevo.done` names its line literally. The notes are shorter.
 - Every Ondo duty, the templates included, now asks the owner first whether they are outside
   the U.S. and the other places Ondo prohibits, and whether the duty's wallet may accept Ondo's
   terms for them, and files only on a plain yes, as the chat sign-in does (`SKILL.md`, Duty
@@ -220,12 +229,6 @@
   owner approves the sign-in once, the deposit, and the first withdrawal address; a card in
   a duty is run again on a later tick, never by its `card` line), and that deleting the duty
   closes nothing at Ondo.
-
-## 0.1.0
-
-First release. Perpetuals on Ondo Perps (stocks, ETFs, indices, commodities, FX, pre-IPO and
-crypto) for a Butler, used only when the owner names Ondo or a pre-IPO perp only Ondo lists.
-A long or short with no venue named stays `acp trade`.
 
 - **The account is the wallet's own:** the owner's Butler wallet in a chat, a duty's own wallet
   in that duty. There is no separate key, and the helper holds no private key. The wallet
