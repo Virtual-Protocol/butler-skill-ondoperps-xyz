@@ -56,13 +56,15 @@ class LocalVault:
     def __init__(self):
         self.items = {}
         self.reads = 0
+        self.set_args = []
 
     def __call__(self, cmd, owner, *args, send=None):
-        session = self.items.setdefault(owner, {}).setdefault("session_sandbox" if "sandbox" in args else "session", {})
+        session = self.items.setdefault(owner, {}).setdefault("session", {})
         if cmd == "read":
             self.reads += 1
             return {"ok": True, "session": json.loads(json.dumps(session))}
         if cmd == "set":
+            self.set_args.append(args)
             for name, value in json.loads(send).items():
                 if value is None:
                     session.pop(name, None)
@@ -81,8 +83,16 @@ class FakeButler:
         self.mod = mod
         self.key = key
         self.auto = False
+        self.scope = None
         self.cards = {}
         self.calls = []
+        self.locale = None
+        self.trades = []            # acp trade argv, in order
+        self.ledger = {}            # idempotency key -> the trade ledger's row, as `bevo-read request --route trade`
+        self.trade_answer = None    # a callable(argv) -> answer, to stand in for a refusal
+        self.wallets = []           # `bevo-wallet list` rows: a duty's own wallet, with balances
+        self.sends = []             # bevo-wallet withdraw argv, in order
+        self.transfers = {}         # idempotency key -> the transfer ledger's row
 
     def approve(self, waiting, key=None):
         with open(waiting["messageFile"]) as f:
@@ -99,8 +109,37 @@ class FakeButler:
         self.calls.append(argv)
         opt = lambda name: argv[argv.index(name) + 1]
         if argv[:2] == ["bevo-wallet", "signer"]:
-            return {"signerWallet": address_of(self.key), "walletScope": "duty" if self.mod.IN_DUTY else "main",
+            scope = self.scope or ("duty" if self.mod.IN_DUTY else "main")
+            return {"signerWallet": address_of(self.key), "walletScope": scope,
                     "approval": "auto" if self.auto else "card"}
+        if argv[:2] == ["bevo-read", "me"]:
+            return {"user": {"locale": self.locale}}
+        if argv[:2] == ["acp", "trade"]:
+            self.trades.append(argv)
+            key = opt("--idempotency-key")
+            if self.trade_answer is not None:
+                return self.trade_answer(argv)
+            if key in self.ledger:
+                return {"status": "replayed", "code": "IDEMPOTENT_IN_FLIGHT"}
+            if self.auto:
+                self.ledger[key] = {"state": "executed"}
+                return {"status": "executed", "executed": True}
+            self.ledger[key] = {"state": "manual", "approvalStatus": "pending"}
+            return {"status": "manual_signing_required", "approvalId": len(self.ledger)}
+        if argv[:2] == ["bevo-wallet", "list"]:
+            return {"wallets": json.loads(json.dumps(self.wallets)), "count": len(self.wallets), "cap": 200}
+        if argv[:2] == ["bevo-wallet", "withdraw"]:
+            # A duty's own wallet sends to any address hands-free (bevo-server, 2026-10-13).
+            self.sends.append(argv)
+            key = opt("--idempotency-key")
+            if key in self.transfers:
+                return {"status": "replayed", "code": "IDEMPOTENT_IN_FLIGHT"}
+            self.transfers[key] = {"state": "executed"}
+            return {"status": "executed", "txHash": "0x" + "ab" * 32}
+        if argv[:2] == ["bevo-read", "request"] and "--route" in argv and opt("--route") == "trade":
+            return self.ledger.get(argv[2]) or {"state": "not_found"}
+        if argv[:2] == ["bevo-read", "request"] and "--route" in argv and opt("--route") == "transfer":
+            return self.transfers.get(argv[2]) or {"state": "not_found"}
         if argv[:2] == ["bevo-read", "request"]:
             # As Butler's server answers `bevo-read request`: the card's state is `approvalStatus`.
             if argv[2] not in self.cards:

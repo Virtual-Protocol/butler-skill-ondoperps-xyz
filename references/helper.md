@@ -8,18 +8,18 @@ trade from Ondo's live book, places and closes orders, and reads the account. A 
 or edited one: never run it.
 
 ```sh
-python3 ~/skills/ondo-perps/scripts/ondo.py markets --kind Stock
-python3 ~/skills/ondo-perps/scripts/ondo.py markets --search gold
-python3 ~/skills/ondo-perps/scripts/ondo.py market --market NVDA
-python3 ~/skills/ondo-perps/scripts/ondo.py status
-python3 ~/skills/ondo-perps/scripts/ondo.py account
-python3 ~/skills/ondo-perps/scripts/ondo.py quote --market NVDA --side long --margin 50 --leverage 5
-python3 ~/skills/ondo-perps/scripts/ondo.py quote --market XAU --side short --usd 500 --leverage 10 --stop-loss 4300
-python3 ~/skills/ondo-perps/scripts/ondo.py quote --market NVDA --side long --margin 50 --leverage 5 --limit 150
-python3 ~/skills/ondo-perps/scripts/ondo.py order --key <KEY>:open
-python3 ~/skills/ondo-perps/scripts/ondo.py fills --market NVDA --limit 20
-python3 ~/skills/ondo-perps/scripts/ondo.py deposits
-python3 ~/skills/ondo-perps/scripts/ondo.py withdrawals
+python3 "${BEVO_SKILLS_DIR:-$HOME/skills}/ondoperps-xyz/scripts/ondo.py" markets --kind Stock
+python3 "${BEVO_SKILLS_DIR:-$HOME/skills}/ondoperps-xyz/scripts/ondo.py" markets --search gold
+python3 "${BEVO_SKILLS_DIR:-$HOME/skills}/ondoperps-xyz/scripts/ondo.py" market --market NVDA
+python3 "${BEVO_SKILLS_DIR:-$HOME/skills}/ondoperps-xyz/scripts/ondo.py" status
+python3 "${BEVO_SKILLS_DIR:-$HOME/skills}/ondoperps-xyz/scripts/ondo.py" account
+python3 "${BEVO_SKILLS_DIR:-$HOME/skills}/ondoperps-xyz/scripts/ondo.py" quote --market NVDA --side long --margin 50 --leverage 5
+python3 "${BEVO_SKILLS_DIR:-$HOME/skills}/ondoperps-xyz/scripts/ondo.py" quote --market XAU --side short --usd 500 --leverage 10 --stop-loss 4300
+python3 "${BEVO_SKILLS_DIR:-$HOME/skills}/ondoperps-xyz/scripts/ondo.py" quote --market NVDA --side long --margin 50 --leverage 5 --limit 150
+python3 "${BEVO_SKILLS_DIR:-$HOME/skills}/ondoperps-xyz/scripts/ondo.py" order --key <KEY>:open
+python3 "${BEVO_SKILLS_DIR:-$HOME/skills}/ondoperps-xyz/scripts/ondo.py" fills --market NVDA --limit 20
+python3 "${BEVO_SKILLS_DIR:-$HOME/skills}/ondoperps-xyz/scripts/ondo.py" deposits
+python3 "${BEVO_SKILLS_DIR:-$HOME/skills}/ondoperps-xyz/scripts/ondo.py" withdrawals
 ```
 
 The lines that move money or change anything at Ondo (`login`,
@@ -84,7 +84,7 @@ owner, so do not run `card`; say so and stop.
 When the owner deletes a duty, Butler itself runs `scripts/venue.py`
 for the duty's wallet: `precheck` says what its Ondo account still holds, and
 `withdraw --all` cancels its orders, closes its positions at the market and sends the cash
-to that wallet on Arbitrum, signing as the duty's wallet with no card. Never run it
+to that wallet on Ethereum, signing as the duty's wallet with no card. Never run it
 yourself, and while a duty is closing out touch nothing in its Ondo account.
 
 ## Pace
@@ -100,11 +100,15 @@ hurry the first.
 | --- | --- |
 | `markets` | every perp Ondo lists, as one line each under `byKind` (Stock, ETF, Index, Commodity, Crypto, FX, Pre-IPO): ticker (name), max leverage, 24h change, and `NOT OPEN` or `underlying shut`. With `--kind` or `--search`, full rows instead: `market`, `name`, `kind`, `price`, `change24hPct`, `maxLeverage`, `open` (it takes new positions now) and `underlyingClosed` |
 | `market` | one market: `bid`, `ask`, `indexPrice`, `maxLeverage`, `sizeStep`, `priceStep`, the fee rates, `funding` (`ratePct` each interval, `who` pays, `next`), 24-hour volume and open interest, and `notOpenBecause` when Ondo is not taking new positions there |
-| `status` | `action`: `open-account` (this wallet has never signed in here), `login` (the session ran out and there is no trade-only key) or `ready`; with a `todo` whenever it is not `ready` |
+| `funding` | what funding added up to on one market over the newest `--hours` hourly payments (24 by default, up to 1000): `sumPct` of the position's value (above zero, longs paid shorts), `who` paid on balance, `hoursShortsPaid`, and `hours`, `from`, `to` for what it covers. Public, like `market` |
+| `status` | `action`: `open-account` (this wallet has never signed in here), `login` (no API key, and the session ran out) or `ready`; with a `todo` whenever it is not `ready` |
 | `login` | has the wallet sign Ondo's sign-in: a card in a chat (`needsApproval`; run again after the approval to finish), at once in a duty whose wallet signs by itself. The first time needs `--accept-terms` and accepts Ondo's terms |
 | `account` | balance, positions and open orders (`references/account.md`) |
 | `quote` | every check an open makes, placing nothing (below) |
 | `open` | prepares an order: filled now inside `--worst-price`, resting at `--limit`, or `--limit --ioc` (now at that price or better, the rest cancelled). Confirmed, it sets the market's leverage and places it |
+| `open --margin` | for a duty: quotes and opens in one step (`--usd` for a dollar size), with `--take-profit-pct` / `--stop-loss-pct` placed at Ondo (`--pct-of margin` or `price`). A key that already placed its order answers it, replayed, before anything is quoted |
+| `ready` | for a duty: signs in, sends one deposit per `--key` when the account is short of `--need`, and waits for the credit; `status` says which step it is on (`references/duty.md`) |
+| `position` | one market's position with `pnlPctOfMargin` and `movePct`; with `--since`, the fills since then as `realizedSince` |
 | `close` | prepares a reduce-only order against the open position, all of it or `--size`: filled now within `--slippage` (0.5% unless given) of the price when it is confirmed, or resting at `--limit` |
 | `confirm` | carries out what a key prepared, given the owner's signature from its card |
 | `order` | one order by `--order-id` or by the `--key` it was placed with: `status`, `filledSize`, `avgFillPrice`, `feeUsd`, `realizedPnlUsd`; `found: false` when Ondo has none |
@@ -117,7 +121,8 @@ hurry the first.
 | `fills` | the newest fills, each with `what` (open long, close short, ...), `price`, `size`, `feeUsd`, `pnlUsd`, and a `summary` that covers only the fills returned |
 | `deposit-plan` | the deposit address for this account, with `network`, `chainId` and `amountUsd` for the send |
 | `deposits`, `withdrawals` | the newest 20 of each with their `status` |
-| `withdraw` | prepares sending USDC from the Ondo account to the owner's wallet; confirmed, it adds that wallet to Ondo's address book the first time and files the withdrawal |
+| `wait-deposit --amount <USD>` | starts a background waiter for this deposit and answers its `pid`, `log` and `next` at once; the waiter only reads `deposits` (on the kept key, never signing in) and exits on `credited`, `failed`, `timeout` (`--timeout`, 900s) or `unreadable` |
+| `withdraw` | prepares sending USDC (`--amount` to 6 decimals, or `--all` for all the free cash less the fee; positions stay open, unlike the teardown's `venue.py withdraw --all`) from the Ondo account to the owner's wallet; confirmed, it adds that wallet to Ondo's address book the first time and files the withdrawal |
 
 ## The quote, field by field
 
@@ -130,7 +135,7 @@ hurry the first.
 | `limit_price` | a limit order only; passed to `--limit` |
 | `position_usd` | `size` times `price`: what the position is worth |
 | `margin_usd` | the owner's own money held behind it: `position_usd` over `leverage` |
-| `fee_usd` | Ondo's fee to open it. Closing pays about the same again |
+| `fee_usd` | the fee to open it: Ondo's rate plus the builder fee (0.5% of `margin_usd`, at most 0.10% of `position_usd`). Closing pays Ondo's rate alone, unless a stop set with the open closes it |
 | `funding` | the payment between longs and shorts each interval: `who` pays now, and `ratePct` of the position |
 | `available_usd` | what the account can put behind a new position now |
 | `liquidation_price_est`, `move_to_liquidation_pct` | where this position alone would be liquidated, given the whole balance. `null` when other positions are open (it cannot be worked out here) or when the balance covers it entirely. An estimate: once open, `account` gives Ondo's own figure |
@@ -149,7 +154,7 @@ most 5): pass it only when the owner agreed to a wider or tighter bound.
 
 | File | Holds |
 | --- | --- |
-| Butler's vault, item `ondo.<wallet>` | Ondo's current session and the trade-only key, one item per wallet. Nothing of it is on disk; **never look for it or print it** |
+| Butler's vault, item `ondo.<wallet>` | Ondo's API key, which every action runs on, and its current session, one item per wallet. Nothing of it is on disk; **never look for it or print it** |
 | `~/.ondo-perps/login-pending.json`, `address-pending.json` | a sign-in or withdrawal-address card still waiting for the owner |
 | `~/.ondo-perps/markets.json` | Ondo's market list, for ten minutes |
 | `~/.ondo-perps/pending-<key>.json` | an action waiting for its card |

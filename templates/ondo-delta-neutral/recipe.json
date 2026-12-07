@@ -1,0 +1,142 @@
+{
+  "id": "ondo-delta-neutral",
+  "description": "Farm Ondo Perps rewards without a price bet: hold BTC or ETH on Ondo and the same size the other way on Hyperliquid, from the duty's own wallet, with optional resting orders for volume.",
+  "keywords": [
+    "delta neutral",
+    "delta-neutral",
+    "farm",
+    "funding",
+    "hedge",
+    "hedged",
+    "hyperliquid",
+    "market neutral",
+    "ondo",
+    "ondo perps",
+    "ondo rewards",
+    "ondoperps",
+    "points",
+    "rewards",
+    "smart volume",
+    "volume"
+  ],
+  "triggers": [
+    "timer"
+  ],
+  "keys": [
+    "dn:<duty>:setup:bridge:<n>",
+    "dn:<duty>:setup:deposit:<n>",
+    "dn:<duty>:<open|close|quote|cancel>:<n>",
+    "order:<duty>:fund:<attempt>",
+    "order:<duty>:hedge:<n>:<attempt>"
+  ],
+  "params": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "ONDO_SCRIPTS",
+      "MARKET",
+      "MARGIN_USD"
+    ],
+    "properties": {
+      "ONDO_SCRIPTS": {
+        "type": "string",
+        "minLength": 1,
+        "description": "Full path of the ondoperps-xyz skill's scripts folder: what echo \"${BEVO_SKILLS_DIR:-$HOME/skills}/ondoperps-xyz/scripts\" prints in the chat that files the duty."
+      },
+      "MARKET": {
+        "enum": [
+          "BTC",
+          "ETH"
+        ],
+        "description": "The coin held on both venues."
+      },
+      "MARGIN_USD": {
+        "type": "number",
+        "minimum": 50,
+        "description": "The owner's own dollars behind EACH side. Each side's position is this times LEVERAGE, and the funding card is at least 2.2 times this."
+      },
+      "LEVERAGE": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 5,
+        "default": 2,
+        "description": "Whole-number leverage on both sides. Both sides are closed once the price has moved 1/(2 x this) from where the hedge opened, which takes half of one side's margin: 25% at 2, 10% at 5."
+      },
+      "ONDO_SIDE": {
+        "enum": [
+          "short",
+          "long"
+        ],
+        "default": "short",
+        "description": "Which way the Ondo side faces; Hyperliquid holds the other way."
+      },
+      "MAX_LOSS_PCT": {
+        "type": "number",
+        "minimum": 0.1,
+        "default": 3,
+        "description": "Close both sides once the two accounts together are worth this percent less than when it started: price result, funding and every fee counted."
+      },
+      "RUN_DAYS": {
+        "type": "number",
+        "minimum": 0.01,
+        "description": "Optional: close both sides after this many days. Without it the hedge is held until the loss limit or the owner ends it."
+      },
+      "WEEKLY_VOLUME_USD": {
+        "type": "number",
+        "minimum": 40,
+        "description": "Optional, off when left out: smart volume. The most Ondo volume a week to make with orders resting at the top of the book; each fill is hedged on Hyperliquid."
+      },
+      "QUOTE_USD": {
+        "type": "number",
+        "minimum": 40,
+        "description": "With WEEKLY_VOLUME_USD: the size of each resting order, at most a fifth of the position. 5% of the position by default."
+      }
+    }
+  },
+  "status": {
+    "starting": "Setting up · next check {next}",
+    "funding": "Funding both venues · next check {next}",
+    "opening": "Opening the hedge · next check {next}",
+    "holding": "Hedged {size} {MARKET} · next check {next}",
+    "quoting": "${volume} on Ondo this week · check {next}",
+    "closing": "Closing both sides · next check {next}",
+    "unclear": "Checking the venues · next check {next}"
+  },
+  "notes": {
+    "opened": {
+      "text": "Hedge open: {side} {size} {MARKET} on Ondo near ${price} and the same size the other way on Hyperliquid · ${position} a side with ${margin} of your money behind each",
+      "push": "Hedge open on Ondo and Hyperliquid",
+      "kind": "progress"
+    },
+    "week": {
+      "text": "This week's resting orders traded ${volume} on Ondo of the ${target} you set",
+      "kind": "progress"
+    },
+    "closed_time": {
+      "text": "The hedge ran its {RUN_DAYS} days and both sides are closed · the two accounts hold ${value}, ${result} against the start · delete this duty to bring the money home",
+      "push": "Hedge closed"
+    },
+    "closed_loss": {
+      "text": "Both sides are closed at your {limit}% loss limit · the two accounts hold ${value}, ${result} against the start · delete this duty to bring the money home",
+      "push": "Hedge closed at the loss limit"
+    },
+    "closed_moved": {
+      "text": "{MARKET} moved far enough from where the hedge opened to take half of one side's margin, so both sides are closed, clear of liquidation · the two accounts hold ${value}, ${result} against the start · delete this duty to bring the money home, and file a new one to carry on",
+      "push": "Hedge closed after a big move"
+    },
+    "closed_unhedged": {
+      "text": "Hyperliquid would not take the hedge ({why}), so the Ondo side was closed too · the two accounts hold ${value}, ${result} against the start · delete this duty to bring the money home",
+      "push": "Hedge closed"
+    },
+    "closed_gone": {
+      "text": "The Ondo side was no longer open, so the Hyperliquid side was closed too · the two accounts hold ${value}, ${result} against the start · delete this duty to bring the money home",
+      "push": "Hedge closed"
+    },
+    "open_failed": "Ondo would not take the open · {why} · nothing is open on either venue · delete this duty to bring the money home",
+    "ondo_unfunded": "The money did not reach Ondo · {why} · nothing was opened · delete this duty to bring the money home",
+    "hl_unfunded": "The money did not reach Hyperliquid · {why} · nothing was opened · delete this duty to bring the money home",
+    "needs_auto": "This duty's wallet does not sign by itself, so it cannot keep two venues in step · file it again with a wallet of its own and auto-execute",
+    "main_wallet": "This hedge runs only from a wallet of its own, never your main wallet · file it again with a new wallet",
+    "bad_settings": "This duty cannot run: {why}"
+  }
+}

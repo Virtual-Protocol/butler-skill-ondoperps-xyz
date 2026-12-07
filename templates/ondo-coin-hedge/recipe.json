@@ -1,0 +1,150 @@
+{
+  "id": "ondo-coin-hedge",
+  "description": "Earn the funding Ondo Perps pays shorts, and its rewards, without a price bet: short BTC or ETH on Ondo and hold the same amount of the coin itself in the duty's own wallet.",
+  "keywords": [
+    "basis",
+    "carry",
+    "cash and carry",
+    "coin hedge",
+    "delta neutral",
+    "delta-neutral",
+    "farm",
+    "funding",
+    "funding rate",
+    "hedge",
+    "hedged",
+    "market neutral",
+    "ondo",
+    "ondo perps",
+    "ondo rewards",
+    "ondoperps",
+    "points",
+    "rewards"
+  ],
+  "triggers": [
+    "timer"
+  ],
+  "keys": [
+    "ch:<duty>:setup:bridge:<n>",
+    "ch:<duty>:setup:deposit:<n>",
+    "ch:<duty>:<open|close>:<n>",
+    "order:<duty>:coin:<n>:<attempt>"
+  ],
+  "params": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "ONDO_SCRIPTS",
+      "MARKET",
+      "MARGIN_USD"
+    ],
+    "properties": {
+      "ONDO_SCRIPTS": {
+        "type": "string",
+        "minLength": 1,
+        "description": "Full path of the ondoperps-xyz skill's scripts folder: what echo \"${BEVO_SKILLS_DIR:-$HOME/skills}/ondoperps-xyz/scripts\" prints in the chat that files the duty."
+      },
+      "MARKET": {
+        "enum": [
+          "BTC",
+          "ETH"
+        ],
+        "description": "The coin shorted on Ondo and held in the wallet. On Base the wallet holds cbBTC for BTC, and ETH itself for ETH."
+      },
+      "MARGIN_USD": {
+        "type": "number",
+        "minimum": 50,
+        "description": "The owner's own dollars behind the Ondo short, which is opened at 1x: this is also the position's size and the dollars of the coin bought. The funding card is at least 2.1 times this."
+      },
+      "MAX_LOSS_PCT": {
+        "type": "number",
+        "minimum": 0.1,
+        "default": 3,
+        "description": "Close both sides once everything the duty holds is worth this percent less than when it started: funding and every fee counted."
+      },
+      "RUN_DAYS": {
+        "type": "number",
+        "minimum": 0.01,
+        "description": "Optional: close both sides this many days after opening. Without it the hedge is held until an exit or the owner ends it. Fees take about six weeks to earn back."
+      },
+      "FUNDING_WARN_DAYS": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 41,
+        "default": 14,
+        "description": "Tell the owner once shorts have paid funding, on balance, over this many days."
+      },
+      "FUNDING_CLOSE_DAYS": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 41,
+        "default": 28,
+        "description": "Close both sides once shorts have paid funding, on balance, over this many days. 0 never closes for funding."
+      }
+    }
+  },
+  "status": {
+    "starting": "Setting up · next check {next}",
+    "funding": "Funding Ondo · next check {next}",
+    "waiting": "Waiting on funding · next check {next}",
+    "opening": "Opening the hedge · next check {next}",
+    "holding": "Funding ${funding} · net ${result} · check {next}",
+    "closing": "Closing both sides · next check {next}",
+    "unclear": "Checking both sides · next check {next}"
+  },
+  "notes": {
+    "opened": {
+      "text": "Hedge open: short {size} {MARKET} on Ondo near ${price} and the same amount of the coin in this duty's wallet · ${position} a side · funding and Ondo's rewards arrive in the Ondo account",
+      "push": "Hedge open on Ondo",
+      "kind": "progress"
+    },
+    "funding_wait": {
+      "text": "Nothing is open yet: shorts have paid {pct}% in funding over the last {hours} hours on Ondo, and this duty opens only once they are being paid · it keeps checking",
+      "push": "Waiting to open",
+      "kind": "progress"
+    },
+    "funding_warn": {
+      "text": "Funding has run against the short for {days} days: about ${paid} paid, {pct}% of the position · it stays open, and closes if that lasts {close_days} days",
+      "push": "Funding has turned against the short",
+      "kind": "progress"
+    },
+    "funding_warn_open": {
+      "text": "Funding has run against the short for {days} days: about ${paid} paid, {pct}% of the position · it stays open until you end it",
+      "push": "Funding has turned against the short",
+      "kind": "progress"
+    },
+    "daily": {
+      "text": "Day {days}: funding received so far ${funding} · the duty holds ${value}, ${result} against the start, before the cost of closing",
+      "kind": "progress"
+    },
+    "closed_time": {
+      "text": "The hedge ran its {RUN_DAYS} days and both sides are closed · the duty holds ${value}, ${result} against the start · delete this duty to bring the money home",
+      "push": "Hedge closed"
+    },
+    "closed_loss": {
+      "text": "Both sides are closed at your {limit}% loss limit · the duty holds ${value}, ${result} against the start · delete this duty to bring the money home",
+      "push": "Hedge closed at the loss limit"
+    },
+    "closed_rose": {
+      "text": "{MARKET} rose far enough from where the hedge opened to take half of the short's margin, so both sides are closed, clear of liquidation · the coin gained what the short lost · the duty holds ${value}, ${result} against the start · delete this duty to bring the money home, and file a new one to carry on",
+      "push": "Hedge closed after a big rise"
+    },
+    "closed_funding": {
+      "text": "Shorts paid funding over the last {days} days, so both sides are closed · the duty holds ${value}, ${result} against the start · delete this duty to bring the money home",
+      "push": "Hedge closed: funding turned"
+    },
+    "closed_unhedged": {
+      "text": "The wallet could not buy the coin ({why}), so the Ondo short was closed too · the duty holds ${value}, ${result} against the start · delete this duty to bring the money home",
+      "push": "Hedge closed"
+    },
+    "closed_gone": {
+      "text": "The Ondo short was no longer open, so the coin was sold too · the duty holds ${value}, ${result} against the start · delete this duty to bring the money home",
+      "push": "Hedge closed"
+    },
+    "open_failed": "Ondo would not take the open · {why} · nothing is open and no coin was bought · delete this duty to bring the money home",
+    "ondo_unfunded": "The money did not reach Ondo · {why} · nothing was opened · delete this duty to bring the money home",
+    "wallet_short": "The wallet holds ${have} after funding Ondo and the coin needs ${need} · nothing was opened · delete this duty to bring the money home, and file it with a funding card of at least 2.1 times the margin",
+    "own_wallet": "This hedge runs only from a wallet of its own that signs by itself, never your main wallet or with a card each step: it could not keep the short and the coin in step · file it again with a new wallet and auto-execute",
+    "bad_settings": "This duty cannot run: {why}"
+  }
+}

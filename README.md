@@ -1,13 +1,13 @@
-# ondo-perps
+# ondoperps-xyz
 
-The `ondo-perps` skill for [Butler](https://github.com/Virtual-Protocol/butler-skills):
+The `ondoperps-xyz` skill for [Butler](https://github.com/Virtual-Protocol/butler-skills):
 leveraged longs and shorts on [Ondo Perps](https://docs.ondoperps.xyz) (stocks, ETFs,
 indices, commodities, FX, pre-IPO and crypto perpetuals), with funding, stops, closing
 and withdrawing. This README is for the people maintaining the repo. A butler receives
 `SKILL.md`, `references/**/*.md`, `scripts/**/*.py` and `scripts/**/*.mjs`.
 
-- **Version:** 0.2.0 (`SKILL.md`). What changed in each release: `CHANGELOG.md`.
-- **Registry name:** `ondo-perps`. Not listed in the hub's `skills.json` yet.
+- **Version:** 0.1.0 (`SKILL.md`). What changed in each release: `CHANGELOG.md`.
+- **Registry name:** `ondoperps-xyz`. Not listed in the hub's `skills.json` yet.
 
 ## Where things live
 
@@ -20,7 +20,7 @@ generic:
 | Rail | Used for |
 | --- | --- |
 | `bevo-read assets`, `request` | their USDC per chain, a card's outcome |
-| `acp trade` | the deposit (`--chain-out 42161 --recipient <Ondo deposit address>`: one bridge, delivered there), and home to Base after a withdrawal |
+| `acp trade` | the deposit (`--chain-out 1 --recipient <Ondo deposit address>`, Ethereum: one bridge, delivered there), and home to Base after a withdrawal |
 | `acp wallet sign-typed-data` | the owner's approval card for every order, stop, cancel and withdrawal |
 | `acp wallet sign-message` | the wallet's signature on Ondo's sign-in and address-book messages (not shipped yet; below) |
 | `bevo-wallet signer`, `bevo-wallet sign-typed-data` | which wallet signs here; a duty's own approval of an action |
@@ -31,8 +31,7 @@ generic:
 Ondo signs a wallet in with ERC-4361, a `personal_sign` message, and the account belongs
 to whichever wallet signed. This skill has that be **the wallet in play**: the owner's
 Butler wallet in a chat, a duty's own wallet in that duty, read from `bevo-wallet signer`.
-There is no separate account key (0.1.0 used a server-held one through
-`bevo-wallet agent-key`, a command replaced on 2026-11-25).
+There is no separate account key.
 
 The wallet signs through `acp wallet sign-message`, and only two messages, each checked
 by the helper first: Ondo's sign-in for that wallet on Ondo's own host, and an
@@ -66,7 +65,7 @@ key scoped to `trade` only, in the venue credential `ondo.<wallet>` (virtuals-ag
              "apiKey": {"keyId": "...", "secret": "<hidden>"}}}
 ```
 
-`session_sandbox` holds the same for `ONDO_PERPS_ENV=sandbox`. The item's label, which
+The item's label, which
 lists show, is `Ondo Perps session (trading wallet)` or `(duty wallet)`: it never carries
 an address or an account number.
 `scripts/session.mjs` is the only code that touches the item, through
@@ -99,7 +98,7 @@ set that duty to sign by itself.
   no session in the vault is empty; an account that cannot be read is unreadable, never
   empty.
 - `withdraw --all` cancels every order, closes every position at the market (within 5%),
-  and withdraws the cash to the duty's own wallet on Arbitrum, the only address it ever
+  and withdraws the cash to the duty's own wallet on Ethereum, the only address it ever
   names. `--cash` leaves positions open. It signs as the duty's wallet through
   `acp wallet sign-message --auto-execute` (Ondo's sign-in when the session has run out,
   and the withdrawal address the first time), and runs only for the wallet the Butler
@@ -172,34 +171,57 @@ Checked live against production on 2026-11-19:
   `provision_address` and `withdraw` still says `avalanche | ethereum | solana`; the
   helper trusts `tokenConfig`.
 
-**Not run against Ondo at all:** anything behind a login. No account was created, on
-production or the sandbox. `session.mjs` was run against `dev-signer.mjs` only, never
-against a real Butler's vault, and no signature has come from a real `acp wallet sign-message`. That covers `login`, `account`, the authenticated half of
-`quote`, `open`, `close`, `stops`, `cancel`, `deposit-plan`, `withdraw`. They are built
-from the OpenAPI spec and exercised only against the fake exchange in `tests/`. Before
-listing this skill, walk these on the sandbox (`ONDO_PERPS_ENV=sandbox`), in order, and
-fix what differs:
+Run for real, signing through a real `acp wallet sign-message` card on a local Butler
+server (2026-11-27 and 2026-11-30) and from a staging butler (2026-11-30):
+
+- `login`: Ondo's challenge, the card, the `0x`-prefixed signature accepted by
+  `complete_challenge`, the trade-only key created, and a new account opened from a
+  staging butler with no invite code.
+- `status`, `account`, `portfolio.py`, `venue.py precheck`, `deposits`, `quote`, and an
+  order's approval card. `confirm` reached Ondo and was refused only for `insufficient_margin`.
+- The API key's HMAC: `GET /v1/account` signed with the trade-only key answered. The same
+  key on `provision_address` answers `key_doesnt_have_scope` (no transfer scope).
+- `deposit-plan`: each `provision_address` call makes a new address, and Ondo caps an
+  account at 10 (`deposit_address_limit_reached`, 2026-11-30). Its answer labels the address
+  `chain: avax-c-chain` whatever `network` was asked for, but
+  `POST /v1/wallet/deposit_address/list` files the same address under `ethereum`, `arbitrum`
+  and `avalanche` alike. So the helper lists first and reuses the account's `ethereum` row,
+  provisions only when there is none, and trusts the list, not the label. A real deposit
+  confirmed it (2026-11-30): 2.97 USDC sent on Ethereum to the listed address showed in
+  `deposits` within a minute, counted 14 confirmations in about 3 minutes, and was then
+  available; `venue.py precheck` showed it as `inTransitUsd` meanwhile. From staging's AWS servers, Cloudflare answers
+  `provision_address` with a challenge page (403 HTML) before Ondo sees it. Without auth,
+  the same challenge is on `withdraw` and both `address_book` challenge calls. Both points are
+  with Ondo.
+- `withdraw` on Ethereum, end to end (2026-11-30, andrew4): the `VenueAction` card, then
+  the withdrawal-address card (Ondo's message reads `I authorize adding <address> as my
+  withdrawal address`, sign-in shaped), then `POST /v1/withdraw`. $1 USDC reached the wallet
+  on Ethereum about 40 seconds later; Ondo took its $1 fee from the balance on top. Ondo's
+  list says `WITHDRAWAL_PENDING`, then `WITHDRAWAL_SUCCESS` (the helper says `pending`,
+  `complete`). `get_withdrawal_status` for an unknown id errors (`withdrawal_not_found`).
+- `withdraw` on Solana is refused: `withdrawal_network_disabled`, "withdrawals of USDC on
+  solana are currently disabled". Ondo does accept a Solana address in the address book.
+- The deposit leg `acp trade ... --chain-out 1 --recipient <depositAddress>` delivered
+  USDC to the Ondo deposit address on Ethereum (2026-11-30).
+
+**Never run against Ondo:** a close, `stops`, `cancel`, the `acp trade` home leg to
+Base, anything in a duty. They are built from the OpenAPI spec and exercised only against
+the fake exchange in `tests/`. Before listing this skill, walk them on a funded account,
+in order, and fix what differs.
+
+Withdrawals go out on Ethereum only: Ondo's docs also name Arbitrum, but its API spec does
+not, so the helper refuses it.
 
 | Check | Why it is uncertain |
 | --- | --- |
-| `complete_challenge` accepts a `0x`-prefixed 65-byte signature with `v` of 27/28 | the spec's example signature has no prefix |
-| Ondo creates a trade-scoped API key for a new account (`POST /v1/api_keys`), and which endpoints that scope reaches | the docs say key creation is enabled in public beta; the helper falls back to the session when it is refused, and to "run `login`" on `key_doesnt_have_scope` |
-| The API key's HMAC (`timestamp + METHOD + path-with-query + body`, hex, secret with its prefix) | built from Ondo's signing page; never sent |
-| A new address can sign in without an invite code | the endpoint lists `invite_code_invalid`; the sandbox needs an invite |
 | `POST /v1/agreement` with `{termsVersion: 1, privacyVersion: 1}` | from the integration guide only; the path is not in the OpenAPI spec, and the account example shows `termsVersion: 2` |
-| `provision_address` takes `network: "arbitrum"` | not in the spec's enum |
 | A reduce-only close as `limit` + `IOC` | `reduce_only_invalid_tif` exists; the helper falls back to Ondo's `market` type on it |
 | An IOC order's answer already carries its fill | the helper re-reads once when it is still `pending` or `open` |
-| `get_withdrawal_status` for an unknown `customer_withdrawal_id` errors rather than returning an empty result | used as the replay check |
-| The address-book message's wording, and whether a new address has a cooldown | the helper refuses a message that lacks "withdrawal address" or names another address |
+| `acp trade --chain-in 1 --chain-out 8453` brings the USDC home | the trading service lists its chains at runtime; only the opposite direction has run |
+| Whether a new withdrawal address has a cooldown | none seen: the Ethereum withdrawal went out at once |
 | `clientOrderId` lookups (`client:<id>`) find filled and cancelled orders, not just open ones | the idempotency of `open` and `close` rests on it |
 | The 1 request/second limit applies per account, and public reads share it | the helper paces every request at 1.1 s |
 | Ondo's session token and the trade-only key fit the vault item (4096 bytes for the whole value) | never seen; a larger one makes the sign-in fail on the vault's refusal |
-
-The Butler side is also unrun: that `bevo-send --chain 42161` sends USDC from the
-owner's wallet on Arbitrum to a bare address, and that `acp trade ... --chain-out 42161`
-lands USDC there. Both are read off virtuals-agent's `send.mjs` and `butler.mjs`, not
-tried.
 
 ## How the pieces fit
 
@@ -212,7 +234,7 @@ tried.
 | Quote | `ondo.py quote` | Sizes the order from the live book, bounds its price, estimates the liquidation price, writes the `liquidation_line` sentence, and says why it cannot trade. Places nothing. |
 | Trading | `ondo.py open`, `close`, `stops`, `cancel` | Prepare an order. An immediate order is a limit IOC at the bound the owner saw, never a bare market order. |
 | Approval | `acp wallet sign-typed-data`, then `ondo.py confirm` | The card, and the only command that changes anything at Ondo. In a duty the helper asks the duty's wallet and confirms in one command. |
-| Withdrawing | `ondo.py withdraw`, then `acp trade` | To the owner's wallet on Arbitrum only (all Ondo pays out on), then straight on to Base. |
+| Withdrawing | `ondo.py withdraw`, then `acp trade` | To the owner's wallet on Ethereum (the only chain Ondo pays out on here), then on to USDC on Base. |
 
 ## Safety model
 
@@ -235,18 +257,6 @@ tried.
 - **A duty acts only as its own wallet.** It has its own Ondo account, ignores any other
   `--owner`, and signs by itself only where the owner set that duty to.
 
-## Not built
-
-- **Duty templates.** `options-trading` ships a lifecycle duty. Nothing here watches a
-  position.
-- **A builder code.** Ondo pays builders a per-order fee (`builderCode`, up to 10 bps)
-  once a code is issued by builders@ondoperps.xyz. The order bodies do not carry one.
-- **The plan's four standard sections** (Fee Collection, Approval Card Display,
-  Activity Recording, Error Codes) are in `references/cards.md`: the registry's
-  validator still allows exactly seven sections in `SKILL.md`.
-- **Spot, non-USDC collateral, subaccounts, WebSocket streams** (so no cancel-all timer), and
-  plain dollar-sized market buys, which Ondo takes with no price limit.
-
 ## Testing
 
 ```sh
@@ -263,8 +273,7 @@ key, the login's refusals, quotes, the approval gate
 (another wallet's signature, an edited action, a lapsed card), order bodies, replays,
 and withdrawals. `DutyTest` covers a duty signing by itself and one that does not. `SessionScriptTest` runs the
 helper against the real `session.mjs` (skipped without `node`), and
-`node --test tests/*.test.mjs` covers `session.mjs` alone. `ONDO_PERPS_HOME` moves the state folder, and
-`ONDO_PERPS_ENV=sandbox` points the helper at Ondo's sandbox with its own state folder.
+`node --test tests/*.test.mjs` covers `session.mjs` alone. `ONDO_PERPS_HOME` moves the state folder.
 
 `tests/agent_eval/run.py` runs whole conversations with a real virtuals-agent container
 (browse, onboard, open, limit, close, stop, deposit, withdraw, and the asks it must not
@@ -289,8 +298,13 @@ new detail goes into a reference file.
 
 1. Bump `version` in `SKILL.md` and add the `CHANGELOG.md` entry.
 2. Merge to `main` and tag `vX.Y.Z`. A published `name@version` is immutable.
-3. In `butler-skills`, add or move the `ondo-perps` row in `skills.json` to the tag
+3. In `butler-skills`, add or move the `ondoperps-xyz` row in `skills.json` to the tag
    (listing is maintainer-only).
+4. The duty templates (`ondo-trade`, `ondo-delta-neutral`, `ondo-coin-hedge`) are listed in `SKILL.md`'s
+   `metadata.butler.templates` and come with the skill: a link install, or butler-skills'
+   index row for the skill, files them at the skill's version (`ondo-trade@<SKILL.md version>`).
+   Their `recipe.json` carries no `version`; bumping the skill's `version` is what publishes a
+   changed template.
 
 ## Layout
 
@@ -309,7 +323,14 @@ scripts/
   session.mjs                         Ondo's session in the vault; run by ondo.py only
   portfolio.py                        the read-only account read behind the Platforms row
   venue.py                            precheck and withdraw for a duty wallet's teardown
+templates/
+  ondo-trade/                         duty template: open one position, close it at a target or stop
+  ondo-delta-neutral/                 duty template: hold BTC or ETH here, hedged the other way on Hyperliquid
+  ondo-coin-hedge/                    duty template: short BTC or ETH here, the coin itself held in the wallet
 tests/
+  test_template_ondo_trade.py         the template's duty.py against a stand-in bevo and helper
+  test_template_ondo_delta_neutral.py that template's duty.py against stand-in bevo, helper and Hyperliquid
+  test_template_ondo_coin_hedge.py    that template's duty.py against stand-in bevo, helper and wallet
   test_ondo.py                        the helper against a fake exchange
   test_portfolio.py                   portfolio.py's mapping and error codes, with no network
   test_venue.py                       venue.py against the fake exchange, vault and Butler

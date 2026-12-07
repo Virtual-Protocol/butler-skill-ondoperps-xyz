@@ -6,7 +6,7 @@
 
 `precheck` says what the wallet's Ondo account still holds and changes nothing. `withdraw`
 cancels every order, with `--all` closes every position at the market, and sends the cash
-to that same wallet on Arbitrum, never anywhere else. It is safe to run again: each run
+to that same wallet on Ethereum, never anywhere else. It is safe to run again: each run
 starts from what Ondo holds now.
 
 Ondo shows an account only to its own sign-in, so both read the session ondo.py keeps in the
@@ -52,14 +52,14 @@ def _empty():
 
 def _in_transit(rows):
     return sum((abs(ondo.D(r.get("size") or 0)) for r in rows or []
-                if str(r.get("status") or "").lower() not in SETTLED), Decimal(0))
+                if ondo.transfer_status(r.get("status")) not in SETTLED), Decimal(0))
 
 
 def _sendable(balance, account):
     """What a withdrawal can move now: Ondo takes its fee on top of the amount."""
     free = ondo.D(balance.get("withdrawableMargin") or 0)
     fee = ondo.D(account.get("withdrawalFeeUSD") or 0)
-    return ondo._floor(max(free - fee, Decimal(0)), CENT), free
+    return ondo._floor(max(free - fee, Decimal(0)), ondo.USDC_STEP), free
 
 
 def precheck(address, fetch=None):
@@ -109,6 +109,7 @@ def withdraw(address, everything, now=time.time):
     stamp = int(started)
     # Teardown runs outside the duty's own session: the wallet still signs as the duty, by itself.
     ondo.IN_DUTY = True
+    ondo.KEYS_PERSIST = False
     ondo._vault = _memory_vault(ondo._vault)
     if not ondo._session(address).get("termsAccepted"):
         return out
@@ -149,7 +150,7 @@ def withdraw(address, everything, now=time.time):
             out["kept"].append({"key": "dust", "title": "Ondo balance smaller than Ondo's withdrawal fee",
                                 "valueUsd": _usd(free), "reason": "below_minimum"})
         return out
-    cash = {"key": "cash", "title": "USDC to this wallet on Arbitrum", "valueUsd": float(sendable)}
+    cash = {"key": "cash", "title": "USDC to this wallet on Ethereum", "valueUsd": float(sendable)}
     try:
         got = ondo.withdraw(address, ondo._text(sendable), None, f"teardown-{stamp}-withdraw")
     except ondo.Refused as e:

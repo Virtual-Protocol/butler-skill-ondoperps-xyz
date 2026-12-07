@@ -19,8 +19,8 @@ import test_ondo as rig  # noqa: E402
 
 DUTY_KEY = 0xD07
 DUTY = rig.dev.address_of(DUTY_KEY)
-PATCHED = ("_http", "_vault", "_butler", "IN_DUTY", "SCRATCH_DIR", "HOME", "LOGIN_PENDING_FILE",
-           "ADDRESS_PENDING_FILE", "MARKETS_FILE", "LOCK_FILE", "RATE_FILE")
+PATCHED = ("_http", "_vault", "_butler", "IN_DUTY", "KEYS_PERSIST", "SCRATCH_DIR", "HOME", "LOGIN_PENDING_FILE",
+           "ADDRESS_PENDING_FILE", "MARKETS_FILE", "LOCK_FILE", "RATE_FILE", "WITHDRAWALS_FILE")
 
 
 class Exchange(rig.FakeOndo):
@@ -52,7 +52,8 @@ class VenueTest(unittest.TestCase):
         sleep = ondo.time.sleep
         self.addCleanup(lambda: setattr(ondo.time, "sleep", sleep))
         ondo.time.sleep = lambda s: None
-        for name in ("LOGIN_PENDING_FILE", "ADDRESS_PENDING_FILE", "MARKETS_FILE", "LOCK_FILE", "RATE_FILE"):
+        for name in ("LOGIN_PENDING_FILE", "ADDRESS_PENDING_FILE", "MARKETS_FILE", "LOCK_FILE", "RATE_FILE",
+                     "WITHDRAWALS_FILE"):
             setattr(ondo, name, os.path.join(self.tmp.name, os.path.basename(getattr(ondo, name))))
         ondo.HOME = ondo.SCRATCH_DIR = self.tmp.name
         ondo._SESSIONS.clear()
@@ -69,8 +70,10 @@ class VenueTest(unittest.TestCase):
         """A duty wallet that has an Ondo account, as its own duty left it in the vault."""
         self.vault("set", DUTY, send=json.dumps({"termsAccepted": True, "accountId": "42", "token": "jwt",
                                                   "expirationSecs": int(time.time()) + 3600,
-                                                  "apiKey": {"keyId": "k", "secret": "s"}, **session}))
+                                                  "apiKey": {"keyId": "k", "secret": "s",
+                                                             "scopes": ["trade", "transfer"]}, **session}))
         self.fake.terms = 1
+        self.fake.key_scopes["k"] = ["trade", "transfer"]
 
     def cash(self, usd):
         self.fake.balance = {**self.fake.balance, "marginBalance": usd, "walletBalance": usd, "withdrawableMargin": usd}
@@ -135,6 +138,18 @@ class PrecheckTest(VenueTest):
         _, got = self.cli("precheck")
         self.assertEqual((got["inTransitUsd"], self.empty(got)), (25.0, False))
 
+    def test_a_withdrawal_ondo_reports_done_is_not_in_transit(self):
+        # Ondo's list says WITHDRAWAL_SUCCESS once the money has left (seen 2026-11-30): a finished
+        # withdrawal must never hold a duty's delete up as "in transit" for good.
+        self.account()
+        self.fake.withdrawal_rows = [{"size": "1", "status": "WITHDRAWAL_SUCCESS"},
+                                     {"size": "2", "status": "WITHDRAWAL_FAILURE"}]
+        _, got = self.cli("precheck")
+        self.assertEqual((got["inTransitUsd"], self.empty(got)), (0.0, True))
+        self.assertEqual([ondo.transfer_status(s) for s in ("WITHDRAWAL_SUCCESS", "WITHDRAWAL_PENDING", "confirmed",
+                                                             "failure", "DEPOSIT_PENDING")],
+                         ["complete", "pending", "confirmed", "failed", "pending"])
+
     def test_less_than_ondo_s_fee_is_held_and_does_not_block(self):
         self.account()
         self.cash("0.60")
@@ -164,9 +179,30 @@ class WithdrawTest(VenueTest):
         close = next(b for _, p, b in self.fake.calls if p == "/v1/perps/orders" and b)
         self.assertEqual((close["side"], close["size"], close["reduceOnly"]), ("sell", "5", True))
         sent = self.fake.posts("/v1/withdraw")[0][2]
-        self.assertEqual((sent["amount"], sent["address"].lower(), sent["network"]), ("249", DUTY, "arbitrum"))
+        self.assertEqual((sent["amount"], sent["address"].lower(), sent["network"]), ("249", DUTY, "ethereum"))
+        # Everything at Ondo is on the duty's key; the session only adds the withdrawal address.
+        on = {a for c, a in zip(self.fake.calls, self.fake.auth) if "address_book/" not in c[1]} - {None}
+        self.assertEqual((on, self.fake.posts("/v1/api_keys")), ({"api-key"}, []))
         self.assertEqual([r["key"] for r in got["moved"]], ["NVDA-USD.P"])
         self.assertEqual([(r["key"], r["valueUsd"]) for r in got["pending"]], [("cash", 249.0)])
+
+    def test_the_cash_goes_to_the_last_usdc_unit_and_leaves_no_dust(self):
+        self.account()
+        self.cash("9.825888")
+        _, got = self.cli("withdraw", "--cash")
+        self.assertEqual(self.fake.posts("/v1/withdraw")[0][2]["amount"], "8.825888")
+        self.assertEqual([(r["key"], r["valueUsd"]) for r in got["pending"]], [("cash", 8.825888)])
+
+    def test_a_teardown_with_no_key_that_can_withdraw_does_nothing_at_ondo(self):
+        # A teardown cannot keep a new key, and nothing is done at Ondo on the session.
+        self.account(apiKey={"keyId": "old", "secret": "s"})
+        self.fake.key_scopes["old"] = ["trade"]
+        self.cash("50")
+        self.position()
+        code, got = self.cli("withdraw", "--all")
+        self.assertEqual((code, got), (1, None))
+        self.assertEqual([c for c in self.fake.calls if c[1].startswith(("/v1/perps", "/v1/withdraw", "/v1/account"))], [])
+        self.assertEqual((self.fake.posts("/v1/api_keys"), self.fake.deleted_keys), ([], []))
 
     def test_the_duty_wallet_signs_by_itself_and_only_ondo_s_own_messages(self):
         self.account()
@@ -193,6 +229,8 @@ class WithdrawTest(VenueTest):
         _, got = self.cli("withdraw", "--all")
         self.assertEqual([r["key"] for r in got["pending"]], ["cash"])
         self.assertEqual(json.dumps(self.vault.items, sort_keys=True), frozen)
+        # A key made here could not be kept, so none is made, and the vault's own key stays at Ondo.
+        self.assertEqual((self.fake.posts("/v1/api_keys"), self.fake.deleted_keys), ([], []))
 
     def test_cash_keeps_positions_open(self):
         self.account()
