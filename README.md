@@ -104,7 +104,13 @@ set that duty to sign by itself.
   reduce-only IOC limit at the worst price that rule allows, so a book that moves cannot fill it worse;
   Ondo supports the limit, so no extra book check is needed. A position the rule does not close is
   `kept` as `price_too_far`, or `no_counterparty` when that side of the book is empty or too thin for
-  the whole size; the next pass tries again. `--cash` leaves positions open. It signs as the duty's
+  the whole size; the next pass tries again. While any position is kept or a close is pending,
+  `--all` withdraws no cash (Ondo is cross margin, so pulling margin would endanger the open position):
+  the cash is reported `pending`, "cash comes out once every position is closed", and the next pass
+  sends it once everything is closed. A market whose reduce-only IOC Ondo refuses is never closed at
+  market by the teardown, since that could fill outside the bound: it stays `close_failed` until it
+  settles or the owner closes it, in a chat with `ondo.py close` (an approval card, filled at the market
+  within its slippage). A partial fill reports the closed part as moved and the rest as kept. It signs as the duty's
   wallet through `acp wallet sign-message --auto-execute` (Ondo's sign-in when the session has run out,
   and the withdrawal address the first time), and runs only for the wallet the Butler
   pinned (`BEVO_SIGNER_ADDRESS`). The pinned vault takes no writes, so a session renewed

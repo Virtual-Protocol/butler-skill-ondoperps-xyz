@@ -187,6 +187,8 @@ class CloseOutTest(VenueTest):
         row = view["positions"][0]
         self.assertEqual((row["size"], row["fairPrice"], row["fairSource"], row["closePrice"], row["entryPrice"],
                           row["expiresAt"], view["holdUntil"]), (5.0, 100.0, "mark", 99.9, 100.0, None, None))
+        self.fake.positions = [{"market": "NVDA-USD.P", "direction": "short", "netQuantity": "-5", "usedMargin": "100"}]
+        self.assertEqual(venue.close_out(DUTY, venue.portfolio.session_fetch(DUTY))["positions"][0]["size"], -5.0)
         self.assertEqual(sorted(k for k in view if not k.startswith("_")),
                          ["freeUsd", "held", "holdUntil", "inTransitUsd", "orders", "positions"])
 
@@ -319,7 +321,7 @@ class WithdrawTest(VenueTest):
         close = next(b for _, p, b in self.fake.calls if p == "/v1/perps/orders" and b)
         self.assertEqual((close["timeInForce"], close["reduceOnly"], float(close["price"])), ("IOC", True, 90.0))
 
-    def test_a_position_the_book_cannot_close_fairly_is_kept_and_the_cash_still_goes_once(self):
+    def test_a_position_the_book_cannot_close_fairly_is_kept_and_the_cash_waits(self):
         self.account()
         self.cash("250")
         self.position()
@@ -327,10 +329,35 @@ class WithdrawTest(VenueTest):
         _, got = self.cli("withdraw", "--all")
         self.assertEqual([(r["key"], r["reason"]) for r in got["kept"]], [("NVDA-USD.P", "price_too_far")])
         self.assertEqual([b for _, p, b in self.fake.calls if p == "/v1/perps/orders" and b], [])
-        self.assertEqual(len(self.fake.posts("/v1/withdraw")), 1)
+        self.assertEqual(self.fake.posts("/v1/withdraw"), [])
+        self.assertEqual([(r["key"], r["title"], r["valueUsd"]) for r in got["pending"]],
+                         [("cash", venue.CASH_ONCE_TITLE, 249.0)])
         self.fake.depth = {"asks": [["100", "5"]], "bids": []}
         _, got = self.cli("withdraw", "--all")
         self.assertEqual([r["reason"] for r in got["kept"]], ["no_counterparty"])
+
+    def test_a_partial_fill_reports_the_closed_part_moved_and_the_rest_kept(self):
+        self.account()
+        self.cash("250")
+        self.position()
+        real = ondo.close_position
+        ondo.close_position = lambda *a, **k: {"filledSize": 3, "stillOpen": 2}
+        self.addCleanup(lambda: setattr(ondo, "close_position", real))
+        _, got = self.cli("withdraw", "--all")
+        self.assertEqual([(r["key"], r["valueUsd"]) for r in got["moved"]], [("NVDA-USD.P", 60.0)])
+        self.assertEqual([(r["key"], r["valueUsd"], r["reason"]) for r in got["kept"]],
+                         [("NVDA-USD.P", 40.0, "price_too_far")])
+        self.assertEqual(self.fake.posts("/v1/withdraw"), [])
+
+    def test_the_bound_rounds_the_strict_way(self):
+        self.account()
+        self.cash("50")
+        self.fake.positions = [{"market": "NVDA-USD.P", "direction": "long", "netQuantity": "5", "usedMargin": "100",
+                                "markPrice": "100.007"}]
+        self.cli("withdraw", "--all")
+        close = next(b for _, p, b in self.fake.calls if p == "/v1/perps/orders" and b)
+        step = ondo.D(ondo._pair("NVDA")["quoteIncrement"])
+        self.assertEqual(ondo.D(close["price"]), ondo._ceil(ondo.D(str(100.007 - 10.0007)), step))
 
     def test_nothing_is_withdrawn_while_a_close_is_still_pending(self):
         self.account()
@@ -448,5 +475,25 @@ class WithdrawTest(VenueTest):
         self.assertEqual(self.cli("withdraw", "--all"), (1, None))
 
 
+
+class LinkInstall(unittest.TestCase):
+    NAMED = __import__("re").compile(r"(references/[\w./-]+\.md|scripts/[\w./-]+\.(?:md|py|mjs))")
+
+    def test_every_script_is_named_where_a_link_install_finds_it(self):
+        root = HERE.parent
+        seen, queue = set(), ["SKILL.md"]
+        while queue:
+            path = queue.pop()
+            if path in seen or not (root / path).is_file():
+                continue
+            seen.add(path)
+            if path.endswith(".md"):
+                queue.extend(self.NAMED.findall((root / path).read_text()))
+        scripts = {"scripts/" + p.name for p in (root / "scripts").iterdir()
+                   if p.suffix in (".py", ".mjs") and not p.name.startswith("_")}
+        self.assertEqual(sorted(scripts - seen), [])
+
+
 if __name__ == "__main__":
     unittest.main()
+

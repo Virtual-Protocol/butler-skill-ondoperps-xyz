@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.2.0
 
 - **One close-out view for `portfolio` and `precheck`.** `scripts/portfolio.py` adds a top-level `closeOut`
   (`freeUsd`, `inTransitUsd`, positions with size, fair price and its source, the book's close price,
@@ -13,6 +13,9 @@
 - **`withdraw --all` closes only at a fair price.** Each close is a bounded reduce-only IOC at most 10%
   (or $1 for the whole position) beyond Ondo's mark; otherwise `price_too_far` / `no_counterparty`. The
   cash goes once, after the closes, and not while a close is pending.
+- `withdraw --all` withdraws no cash while a position is kept (reported `pending`); a partial fill
+  reports the closed part as moved; `closeOut` position `size` is negative for a short; the main-wallet
+  `ready` deposit is recorded as in transit too.
 - SKILL.md body trimmed to ~10k characters: quote, order and error-table detail moved to
   `references/trading.md` and `references/cards.md`.
 

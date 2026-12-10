@@ -1,7 +1,7 @@
 ---
 name: ondoperps-xyz
 description: Leveraged perps on Ondo Perps, only when the owner names Ondo (or a pre-IPO perp only Ondo has, e.g. OpenAI, Anthropic) - browse, trade, fund, withdraw. No venue named is acp trade, not this.
-version: 0.1.0
+version: 0.2.0
 metadata: {"butler":{"moneyMoving":true,"keywords":["ondo","ondo perps","ondoperps","ondo perpetuals","ondo markets","trade on ondo","long on ondo","short on ondo","pre-ipo perp","openai perp","anthropic perp","my ondo position","close my ondo","ondo balance","ondo account","deposit to ondo","withdraw from ondo","ondo stop loss","ondo take profit","ondo limit order","cancel my ondo order"],"requires":{"bins":["python3","cat","bevo-read","bevo-wallet","node","acp"]},"venue":{"id":"ondo-perps","precheck":["python3","scripts/venue.py","precheck"],"withdraw":["python3","scripts/venue.py","withdraw"]},"portfolio":{"script":"scripts/portfolio.py","site":"https://ondoperps.xyz","name":"Ondo Perps","chains":["evm"],"icon":"assets/icon.svg"},"templates":["ondo-trade","ondo-delta-neutral","ondo-coin-hedge"]}}
 ---
 
@@ -94,8 +94,9 @@ Run the ask's first command at once. Read a reference only when a step names it.
    ```
 
    `<SIDE>` is `long` or `short`; "$40 at 2x" is `--margin`, their own money. No leverage
-   given: ask. Offer only quote fields, `liquidation_line` first and word for word, then
-   ask. Before quoting, read `references/trading.md` (flags, fields offered).
+   given: ask. Offer only quote fields: `liquidation_line` first and word for word,
+   `fee_usd`, `funding.who`, every `warnings` line, and `loss_at_stop_usd` when they set
+   a stop. Then ask. Flags: `references/trading.md`.
 
 5. [FIXED] With all four met, prepare it with that quote's fields, unchanged, then
    step 9:

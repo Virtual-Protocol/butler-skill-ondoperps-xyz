@@ -162,7 +162,7 @@ class ReadTest(unittest.TestCase):
         row = close["positions"][0]
         self.assertEqual((row["key"], row["size"], row["fairPrice"], row["fairSource"], row["closePrice"],
                           row["entryPrice"], row["expiresAt"], row["closable"]),
-                         ("NVDA-USD.P", 3.0, 99.2, "mark", 100.1, 100.0, None, True))
+                         ("NVDA-USD.P", -3.0, 99.2, "mark", 100.1, 100.0, None, True))
         self.assertEqual([o["key"] for o in close["orders"]], ["o1", "o1"])
         self.assertNotIn("closeOut", self.run_main(LIVE, api, ["balances", "--address", WALLET])[0])
 

@@ -1867,7 +1867,7 @@ def close_position(owner, symbol, size, slippage, key, place=True, limit=None, p
     if worst is None:
         price = _bound(side, levels[0][0], slip, price_step)
     else:
-        price = max((_ceil if side == "buy" else _floor)(D(worst, "worst"), price_step), price_step)
+        price = max((_floor if side == "buy" else _ceil)(D(worst, "worst"), price_step), price_step)
     if not place:
         return prepare(owner, "close", {"symbol": name, "size": _text(qty), "slippage": _text(slip)}, key,
                        _say("p_close", part=_word("all" if qty == have else "part"), name=name,
@@ -2641,11 +2641,14 @@ def ready(owner, need, deposit, key, accept_terms=False):
     attempt = int(mine.get("attempt") or 0)
     send_key = _money_key(owner, key, "deposit", attempt)
     plan = deposit_plan(owner, _text(amount))
+    transit_add(owner, "deposit", amount, send_key)
     got = _butler(["acp", "trade", "--token-in", "usdc", "--amount-in", _text(amount), "--token-out", "usdc",
                    "--chain-out", str(plan["chainId"]), "--recipient", plan["depositAddress"],
                    "--idempotency-key", send_key], timeout=300)
     state, code = got.get("status"), got.get("code")
     out["depositUsd"] = float(amount)
+    if code in READY_WAIT_CODES or state == "manual_signing_required" or (got and _placed(got) == "refused"):
+        transit_forget(owner, send_key)
     if not got or state in ("unknown_outcome", "not_found"):
         return {"status": "depositing", **out}  # nothing known: the same key goes again
     if code in READY_WAIT_CODES:

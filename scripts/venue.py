@@ -42,6 +42,7 @@ NEVER_SENT_S = 900
 OK_STATES = ("complete", "completed", "confirmed", "credited", "success")
 BAD_STATES = ("failed", "failure", "cancelled", "canceled", "rejected", "expired")
 SETTLED = OK_STATES + BAD_STATES
+CASH_ONCE_TITLE = "cash comes out once every position is closed"
 DUST_TITLE = "Ondo balance smaller than Ondo's withdrawal fee"
 
 
@@ -181,7 +182,7 @@ def position_rows(positions, book):
         else:
             closable, reason = close_verdict(side, size, fair, close, whole)
         rows.append({"key": market, "title": f"{market} {side} {ondo._text(qty)}", "valueUsd": _usd(p.get("usedMargin")),
-                     "size": size, "fairPrice": fair, "fairSource": source, "closePrice": close,
+                     "size": -size if side == "short" else size, "fairPrice": fair, "fairSource": source, "closePrice": close,
                      "entryPrice": portfolio._num(p.get("averageEntryPrice"), 0), "expiresAt": None,
                      "closable": closable, "reason": reason, "side": side, "raw": p})
     return rows
@@ -281,7 +282,7 @@ def withdraw(address, everything, now=time.time):
         if now() - started > BUDGET:
             out["pending"].append({"key": name, "title": title, "valueUsd": value, "approvalId": None})
             continue
-        bound = worst_price(row["side"], row["size"], row["fairPrice"])
+        bound = worst_price(row["side"], abs(row["size"]), row["fairPrice"])
         try:
             done = ondo.close_position(address, name, None, None, f"teardown-{stamp}-{name}", worst=bound)
         except ondo.Refused as e:
@@ -290,8 +291,14 @@ def withdraw(address, everything, now=time.time):
                                 "reason": "not_closable" if closed else "close_failed"})
             continue
         if done.get("stillOpen"):
-            out["kept"].append({"key": name, "title": f"{title}: only part of it filled", "valueUsd": value,
-                                "reason": "price_too_far"})
+            left = ondo.D(done["stillOpen"])
+            filled = ondo.D(done.get("filledSize") or 0)
+            share = float(left / (left + filled)) if left + filled > 0 else 1.0
+            if filled > 0:
+                out["moved"].append({"key": name, "title": f"closed part of {title}",
+                                     "valueUsd": round(value * (1 - share), 2), "txHash": None})
+            out["kept"].append({"key": name, "title": f"{title}: only part of it filled",
+                                "valueUsd": round(value * share, 2), "reason": "price_too_far"})
         else:
             out["moved"].append({"key": name, "title": f"closed {title}", "valueUsd": value, "txHash": None})
 
@@ -300,6 +307,11 @@ def withdraw(address, everything, now=time.time):
 
     account = ondo.call(address, "GET", "/v1/account")
     sendable, free = _sendable(ondo.call(address, "GET", "/v1/perps/balance"), account)
+    if everything and out["kept"]:
+        if sendable > 0:
+            out["pending"].append({"key": "cash", "title": CASH_ONCE_TITLE, "valueUsd": float(sendable),
+                                   "approvalId": None})
+        return out
     if sendable <= 0:
         if free >= CENT:
             out["kept"].append({"key": "dust", "title": "Ondo balance smaller than Ondo's withdrawal fee",
