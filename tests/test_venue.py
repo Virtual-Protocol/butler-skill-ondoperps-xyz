@@ -20,7 +20,7 @@ import test_ondo as rig  # noqa: E402
 DUTY_KEY = 0xD07
 DUTY = rig.dev.address_of(DUTY_KEY)
 PATCHED = ("_http", "_vault", "_butler", "IN_DUTY", "KEYS_PERSIST", "SCRATCH_DIR", "HOME", "LOGIN_PENDING_FILE",
-           "ADDRESS_PENDING_FILE", "MARKETS_FILE", "LOCK_FILE", "RATE_FILE", "WITHDRAWALS_FILE")
+           "ADDRESS_PENDING_FILE", "MARKETS_FILE", "LOCK_FILE", "RATE_FILE", "WITHDRAWALS_FILE", "TRANSIT_FILE")
 
 
 class Exchange(rig.FakeOndo):
@@ -28,10 +28,14 @@ class Exchange(rig.FakeOndo):
         super().__init__(mod)
         self.deposits = []
         self.withdrawal_rows = []
+        self.depth = None
         self.balance = {**self.balance, "marginBalance": "0", "walletBalance": "0", "availableMargin": "0",
                         "withdrawableMargin": "0"}
 
     def __call__(self, method, path, body=None, token=None, api_key=None, timeout=20):
+        if path.startswith("/v1/perps/depth") and self.depth is not None:
+            self.calls.append((method, path, body))
+            return self.depth
         if path == "/v1/wallet/deposits":
             return self.deposits
         if path == "/v1/wallet/withdrawals":
@@ -53,7 +57,7 @@ class VenueTest(unittest.TestCase):
         self.addCleanup(lambda: setattr(ondo.time, "sleep", sleep))
         ondo.time.sleep = lambda s: None
         for name in ("LOGIN_PENDING_FILE", "ADDRESS_PENDING_FILE", "MARKETS_FILE", "LOCK_FILE", "RATE_FILE",
-                     "WITHDRAWALS_FILE"):
+                     "WITHDRAWALS_FILE", "TRANSIT_FILE"):
             setattr(ondo, name, os.path.join(self.tmp.name, os.path.basename(getattr(ondo, name))))
         ondo.HOME = ondo.SCRATCH_DIR = self.tmp.name
         ondo._SESSIONS.clear()
@@ -167,7 +171,204 @@ class PrecheckTest(VenueTest):
         self.assertFalse(got["readable"])
 
 
+class CloseOutTest(VenueTest):
+    def test_precheck_prints_the_numbers_close_out_reads(self):
+        self.account()
+        self.cash("250")
+        self.position()
+        self.resting()
+        fetch = venue.portfolio.session_fetch(DUTY)
+        view = venue.close_out(DUTY, fetch)
+        got = venue.precheck(DUTY, fetch)
+        self.assertEqual((got["freeUsd"], got["inTransitUsd"], got["orders"]),
+                         (view["freeUsd"], view["inTransitUsd"], view["orders"]))
+        self.assertEqual([(p["key"], p["valueUsd"], p["closable"]) for p in got["positions"]],
+                         [(p["key"], p["valueUsd"], p["closable"]) for p in view["positions"]])
+        row = view["positions"][0]
+        self.assertEqual((row["size"], row["fairPrice"], row["fairSource"], row["closePrice"], row["entryPrice"],
+                          row["expiresAt"], view["holdUntil"]), (5.0, 100.0, "mark", 99.9, 100.0, None, None))
+        self.fake.positions = [{"market": "NVDA-USD.P", "direction": "short", "netQuantity": "-5", "usedMargin": "100"}]
+        self.assertEqual(venue.close_out(DUTY, venue.portfolio.session_fetch(DUTY))["positions"][0]["size"], -5.0)
+        self.assertEqual(sorted(k for k in view if not k.startswith("_")),
+                         ["freeUsd", "held", "holdUntil", "inTransitUsd", "orders", "positions"])
+
+    def test_a_book_too_far_from_fair_or_without_the_size_is_not_closable(self):
+        self.account()
+        self.cash("50")
+        self.position()
+        self.fake.depth = {"asks": [["100", "5"]], "bids": [["60", "5"]]}
+        self.assertEqual(self.cli("precheck")[1]["positions"][0]["closable"], False)
+        self.fake.depth = {"asks": [["100", "5"]], "bids": [["99.9", "2"]]}
+        self.assertEqual(self.cli("precheck")[1]["positions"][0]["closable"], False)
+        self.fake.depth = {"asks": [["100", "5"]], "bids": []}
+        self.assertEqual(self.cli("precheck")[1]["positions"][0]["closable"], False)
+
+    def test_close_verdict_edges(self):
+        self.assertEqual(venue.close_verdict("long", 5, 100.0, 90.0, True), (True, None))
+        self.assertEqual(venue.close_verdict("long", 5, 100.0, 89.0, True), (False, "price_too_far"))
+        self.assertEqual(venue.close_verdict("short", 1, 5.0, 5.9, True), (True, None))
+        self.assertEqual(venue.close_verdict("short", 1, 5.0, 6.1, True), (False, "price_too_far"))
+        self.assertEqual(venue.close_verdict("long", 1, 5.0, None, True), (False, "no_counterparty"))
+        self.assertEqual(venue.close_verdict("long", 1, 5.0, 5.0, False), (False, "no_counterparty"))
+        self.assertEqual(venue.worst_price("long", 5, 100.0), 90.0)
+        self.assertEqual(venue.worst_price("short", 0.5, 2.0), 4.0)
+
+
+class InTransitTest(VenueTest):
+    def sent(self, usd="40", key="k:withdraw", ago=60, kind="withdrawal", **extra):
+        ondo.transit_add(DUTY, kind, ondo.D(usd), key)
+        ondo.transit_update(DUTY, key, at=time.time() - ago, **extra)
+
+    def test_a_withdrawal_is_recorded_before_it_is_sent_and_counts_until_ondo_says_it_landed(self):
+        self.account()
+        self.cash("50")
+        self.cli("withdraw", "--cash")
+        rec = ondo.transit_records(DUTY)
+        self.assertEqual([(r["kind"], r["usd"], r["id"]) for r in rec], [("withdrawal", "49", "w1")])
+        _, got = self.cli("precheck")
+        self.assertEqual((got["readable"], got["inTransitUsd"]), (True, 49.0))
+        ref = rec[0]["ref"]
+        self.fake.withdrawals[ref] = {"withdrawal_id": "w1", "withdrawal_status": "complete"}
+        self.fake.withdrawal_rows = [{"withdrawal_id": "w1", "size": "49", "status": "WITHDRAWAL_SUCCESS"}]
+        _, got = self.cli("precheck")
+        self.assertEqual((got["readable"], got["inTransitUsd"]), (True, 0.0))
+
+    def test_a_rejected_withdrawal_leaves_no_record(self):
+        self.account()
+        self.cash("50")
+        real = self.fake
+
+        def refuse(method, path, body=None, *a, **k):
+            if path == "/v1/withdraw":
+                raise ondo.ApiError("insufficient_funds", "no", 400)
+            return real(method, path, body, *a, **k)
+        ondo._http = refuse
+        self.cli("withdraw", "--cash")
+        self.assertEqual(ondo.transit_records(DUTY), [])
+
+    def test_the_status_for_the_key_settles_a_record_the_list_does_not_show(self):
+        self.account()
+        self.sent(id=None)
+        self.fake.withdrawals["k:withdraw"] = {"withdrawal_id": "w9", "withdrawal_status": "pending"}
+        self.assertEqual(self.cli("precheck")[1]["inTransitUsd"], 40.0)
+        self.fake.withdrawals["k:withdraw"] = {"withdrawal_id": "w9", "withdrawal_status": "complete"}
+        self.assertEqual(self.cli("precheck")[1]["inTransitUsd"], 0.0)
+
+    def test_a_failed_or_overdue_transfer_is_unreadable_never_zero(self):
+        self.account()
+        self.sent()
+        self.fake.withdrawals["k:withdraw"] = {"withdrawal_id": "w9", "withdrawal_status": "failure"}
+        _, got = self.cli("precheck")
+        self.assertEqual(got["readable"], False)
+        self.assertIn("$40.00", got["reason"])
+        self.assertIn("failed", got["reason"])
+        self.fake.withdrawals["k:withdraw"] = {"withdrawal_id": "w9", "withdrawal_status": "pending"}
+        ondo.transit_update(DUTY, "k:withdraw", at=time.time() - 3 * 3600)
+        _, got = self.cli("precheck")
+        self.assertEqual(got["readable"], False)
+        self.assertIn("2 hours", got["reason"])
+
+    def test_a_withdrawal_ondo_never_heard_of_is_dropped_only_once_it_is_old(self):
+        self.account()
+        self.sent(ago=60)
+        self.assertEqual(self.cli("precheck")[1]["inTransitUsd"], 40.0)
+        ondo.transit_update(DUTY, "k:withdraw", at=time.time() - 1800)
+        self.assertEqual(self.cli("precheck")[1]["inTransitUsd"], 0.0)
+
+    def test_a_deposit_is_settled_by_one_credited_row_and_a_row_proves_one_record(self):
+        self.account()
+        self.sent("20", "d1", kind="deposit")
+        self.sent("20", "d2", kind="deposit")
+        now_ms = int(time.time() * 1000)
+        self.fake.deposits = [{"size": "19.9", "status": "confirmed", "time": now_ms}]
+        _, got = self.cli("precheck")
+        self.assertEqual((got["readable"], got["inTransitUsd"]), (True, 20.0))
+        self.fake.deposits.append({"size": "19.9", "status": "confirmed", "time": now_ms})
+        self.assertEqual(self.cli("precheck")[1]["inTransitUsd"], 0.0)
+
+    def test_a_pending_row_with_a_record_counts_once(self):
+        self.account()
+        self.sent("20", "d1", kind="deposit")
+        self.fake.deposits = [{"size": "19.9", "status": "pending", "time": int(time.time() * 1000)}]
+        self.assertEqual(self.cli("precheck")[1]["inTransitUsd"], 20.0)
+
+    def test_an_overdue_deposit_and_a_missing_sign_in_with_records_are_unreadable(self):
+        self.account()
+        self.sent("20", "d1", ago=3 * 3600, kind="deposit")
+        self.assertEqual(self.cli("precheck")[1]["readable"], False)
+        ondo._SESSIONS.clear()
+        self.vault.items.clear()
+        _, got = self.cli("precheck")
+        self.assertEqual(got["readable"], False)
+        self.assertIn("NO_CREDENTIAL", got["reason"])
+
+    def test_a_wait_that_times_out_without_a_deposit_drops_its_record(self):
+        self.account()
+        ondo.transit_add(DUTY, "deposit", ondo.D("20"), "wait:x.json", source="wait")
+        clock = [1000.0]
+        got = ondo.wait_deposit(DUTY, "20", 30, every=15, now=lambda: clock[0],
+                                sleep=lambda s: clock.__setitem__(0, clock[0] + s))
+        self.assertEqual(got["status"], "timeout")
+        self.assertEqual(ondo.transit_records(DUTY), [])
+
+
 class WithdrawTest(VenueTest):
+    def test_the_close_carries_a_bound_at_the_most_the_rule_allows(self):
+        self.account()
+        self.cash("50")
+        self.position()
+        self.cli("withdraw", "--all")
+        close = next(b for _, p, b in self.fake.calls if p == "/v1/perps/orders" and b)
+        self.assertEqual((close["timeInForce"], close["reduceOnly"], float(close["price"])), ("IOC", True, 90.0))
+
+    def test_a_position_the_book_cannot_close_fairly_is_kept_and_the_cash_waits(self):
+        self.account()
+        self.cash("250")
+        self.position()
+        self.fake.depth = {"asks": [["100", "5"]], "bids": [["60", "5"]]}
+        _, got = self.cli("withdraw", "--all")
+        self.assertEqual([(r["key"], r["reason"]) for r in got["kept"]], [("NVDA-USD.P", "price_too_far")])
+        self.assertEqual([b for _, p, b in self.fake.calls if p == "/v1/perps/orders" and b], [])
+        self.assertEqual(self.fake.posts("/v1/withdraw"), [])
+        self.assertEqual([(r["key"], r["title"], r["valueUsd"]) for r in got["pending"]],
+                         [("cash", venue.CASH_ONCE_TITLE, 249.0)])
+        self.fake.depth = {"asks": [["100", "5"]], "bids": []}
+        _, got = self.cli("withdraw", "--all")
+        self.assertEqual([r["reason"] for r in got["kept"]], ["no_counterparty"])
+
+    def test_a_partial_fill_reports_the_closed_part_moved_and_the_rest_kept(self):
+        self.account()
+        self.cash("250")
+        self.position()
+        real = ondo.close_position
+        ondo.close_position = lambda *a, **k: {"filledSize": 3, "stillOpen": 2}
+        self.addCleanup(lambda: setattr(ondo, "close_position", real))
+        _, got = self.cli("withdraw", "--all")
+        self.assertEqual([(r["key"], r["valueUsd"]) for r in got["moved"]], [("NVDA-USD.P", 60.0)])
+        self.assertEqual([(r["key"], r["valueUsd"], r["reason"]) for r in got["kept"]],
+                         [("NVDA-USD.P", 40.0, "price_too_far")])
+        self.assertEqual(self.fake.posts("/v1/withdraw"), [])
+
+    def test_the_bound_rounds_the_strict_way(self):
+        self.account()
+        self.cash("50")
+        self.fake.positions = [{"market": "NVDA-USD.P", "direction": "long", "netQuantity": "5", "usedMargin": "100",
+                                "markPrice": "100.007"}]
+        self.cli("withdraw", "--all")
+        close = next(b for _, p, b in self.fake.calls if p == "/v1/perps/orders" and b)
+        step = ondo.D(ondo._pair("NVDA")["quoteIncrement"])
+        self.assertEqual(ondo.D(close["price"]), ondo._ceil(ondo.D(str(100.007 - 10.0007)), step))
+
+    def test_nothing_is_withdrawn_while_a_close_is_still_pending(self):
+        self.account()
+        self.cash("250")
+        self.position()
+        ticks = iter([0, 1000, 1000, 1000, 1000])
+        got = venue.withdraw(DUTY, True, now=lambda: next(ticks, 1000))
+        self.assertEqual([r["key"] for r in got["pending"]], ["NVDA-USD.P"])
+        self.assertEqual(self.fake.posts("/v1/withdraw"), [])
+
+
     def test_all_cancels_orders_closes_positions_and_sends_the_cash_to_the_wallet(self):
         self.account()
         self.cash("250")
@@ -274,5 +475,25 @@ class WithdrawTest(VenueTest):
         self.assertEqual(self.cli("withdraw", "--all"), (1, None))
 
 
+
+class LinkInstall(unittest.TestCase):
+    NAMED = __import__("re").compile(r"(references/[\w./-]+\.md|scripts/[\w./-]+\.(?:md|py|mjs))")
+
+    def test_every_script_is_named_where_a_link_install_finds_it(self):
+        root = HERE.parent
+        seen, queue = set(), ["SKILL.md"]
+        while queue:
+            path = queue.pop()
+            if path in seen or not (root / path).is_file():
+                continue
+            seen.add(path)
+            if path.endswith(".md"):
+                queue.extend(self.NAMED.findall((root / path).read_text()))
+        scripts = {"scripts/" + p.name for p in (root / "scripts").iterdir()
+                   if p.suffix in (".py", ".mjs") and not p.name.startswith("_")}
+        self.assertEqual(sorted(scripts - seen), [])
+
+
 if __name__ == "__main__":
     unittest.main()
+

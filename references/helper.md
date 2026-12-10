@@ -83,7 +83,7 @@ owner, so do not run `card`; say so and stop.
 
 When the owner deletes a duty, Butler itself runs `scripts/venue.py`
 for the duty's wallet: `precheck` says what its Ondo account still holds, and
-`withdraw --all` cancels its orders, closes its positions at the market and sends the cash
+`withdraw --all` cancels its orders, closes each position at a bounded price (within 10% of Ondo's mark, or $1 over for the whole position; otherwise it is kept) and sends the cash
 to that wallet on Ethereum, signing as the duty's wallet with no card. Never run it
 yourself, and while a duty is closing out touch nothing in its Ondo account.
 
