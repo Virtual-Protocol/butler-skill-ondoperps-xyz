@@ -120,10 +120,13 @@ set that duty to sign by itself.
 
 ## Money in transit
 
-| Flow | Normally takes | How the skill knows it landed |
-| --- | --- | --- |
-| Deposit (USDC on Ethereum to the account's deposit address) | minutes, once the network confirms | Ondo's `deposits` list marks a row of about the amount `confirmed` |
-| Withdrawal (`withdraw`, to the wallet on Ethereum) | minutes | Ondo's withdrawal status for the id it was filed under (`complete`) |
+| Flow | Sent by | Normally takes | How the skill knows it landed |
+| --- | --- | --- | --- |
+| Deposit, chat (USDC on Ethereum to the account's deposit address) | `ondo.py ready`: `acp trade --token-in usdc ... --recipient <deposit address>`, then `wait-deposit`; a chat sends it, a duty's own run never does | minutes, once the network confirms | Ondo's `deposits` list marks a row of about the amount `confirmed` |
+| Deposit, duty wallet (the wallet's own USDC on Ethereum to the deposit address) | `ondo.py ready --deposit`: `bevo-wallet withdraw --token usdc --to <deposit address>`, run by a duty's own run (`ondo-trade`, `ondo-delta-neutral`) | minutes, once the network confirms | Ondo's `deposits` list marks a row of about the amount `confirmed` |
+| Bridge, duty wallet (USDC from Base to the wallet's own address on Ethereum, ahead of the deposit) | `ondo.py ready --deposit`: `acp trade --chain-in 8453 --chain-out 1 --wallet <id>`, run by a duty's own run | minutes | the same key's `bevo.settled` answer (`_ledger_fate`) and the wallet's USDC on Ethereum; no Ondo row exists for it |
+| Withdrawal (`withdraw`, to the wallet on Ethereum) | `ondo.py withdraw` (`/v1/withdraw`) after the owner's confirm in chat; `venue.py withdraw` for a duty's teardown, which signs hands-free | minutes | Ondo's withdrawal status for the id it was filed under (`complete`) |
+| Hyperliquid funding (`ondo-delta-neutral` only: USDC from Base to Hyperliquid) | `acp trade --token-in usdc --chain-out <Hyperliquid>`, placed by the duty's own run under the ref `fund` | minutes | the duty reads `acp trade hl-status` until the margin shows; the skill keeps no record |
 
 The skill writes a record (`$ONDO_PERPS_HOME`, default `~/.ondo-perps/in-transit.json`) before it
 sends a withdrawal, a deposit from a duty's wallet, or starts `wait-deposit`, so a chat and a teardown
