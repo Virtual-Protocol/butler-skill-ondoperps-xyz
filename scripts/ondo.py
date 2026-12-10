@@ -46,6 +46,7 @@ LOCK_FILE = os.path.join(HOME, ".lock")
 RATE_FILE = os.path.join(HOME, ".rate")
 READY_FILE = os.path.join(HOME, "ready.json")
 WITHDRAWALS_FILE = os.path.join(HOME, "withdrawals-seen.json")
+TRANSIT_FILE = os.path.join(HOME, "in-transit.json")
 
 # Ondo's documented default for REST endpoints without their own limit is 10 a second (burst 60);
 # this stays well under it, and a read that meets a 429 backs off (`_retry_read`).
@@ -1833,7 +1834,7 @@ def _percent_part(have, percent, step, name):
     return part
 
 
-def close_position(owner, symbol, size, slippage, key, place=True, limit=None, percent=None):
+def close_position(owner, symbol, size, slippage, key, place=True, limit=None, percent=None, worst=None):
     pair = _pair(symbol)
     name = pair["market"]
     client_id = _client_id(key)
@@ -1863,7 +1864,10 @@ def close_position(owner, symbol, size, slippage, key, place=True, limit=None, p
     if limit is not None:
         return _close_at(owner, pair, held, have, qty, side, levels, limit, client_id, key, place)
     slip = _slippage(slippage)
-    price = _bound(side, levels[0][0], slip, price_step)
+    if worst is None:
+        price = _bound(side, levels[0][0], slip, price_step)
+    else:
+        price = max((_ceil if side == "buy" else _floor)(D(worst, "worst"), price_step), price_step)
     if not place:
         return prepare(owner, "close", {"symbol": name, "size": _text(qty), "slippage": _text(slip)}, key,
                        _say("p_close", part=_word("all" if qty == have else "part"), name=name,
@@ -1881,6 +1885,9 @@ def close_position(owner, symbol, size, slippage, key, place=True, limit=None, p
     except ApiError as e:
         if e.code != "reduce_only_invalid_tif":
             raise
+        if worst is not None:
+            raise Refused("Ondo refuses a reduce-only close with a price limit, and a close with none could fill "
+                          "outside the bound; nothing was sent")
         # Refused outright, so nothing was placed: the same close as Ondo's plain market order.
         body = {"market": name, "side": side, "type": "market", "size": _text(qty), "reduceOnly": True,
                 "clientOrderId": client_id, "builderCode": BUILDER_NO_FEE}
@@ -2380,6 +2387,7 @@ def wait_deposit_start(owner, amount, timeout):
     secs = int(_positive(timeout, "--timeout"))
     os.makedirs(HOME, mode=0o700, exist_ok=True)
     log = os.path.join(HOME, f"deposit-wait-{int(time.time())}.json")
+    transit_add(owner, "deposit", usdc, f"wait:{os.path.basename(log)}", source="wait")
     with open(log, "w") as out:
         proc = subprocess.Popen([sys.executable, os.path.abspath(__file__), "wait-deposit", "--owner", owner,
                                  "--amount", str(usdc), "--timeout", str(secs), "--foreground"],
@@ -2426,6 +2434,8 @@ def wait_deposit(owner, amount, timeout, every=WAIT_EVERY_S, now=time.time, slee
                     word = "credited" if d.get("status") in ("confirmed", "complete", "completed") else "failed"
                     return {"status": word, "deposit": seen, "waitedS": int(now() - started)}
         if now() >= deadline:
+            if seen is None:
+                transit_forget(owner, source="wait", usd=usdc)
             return {"status": "timeout", "deposit": seen, "waitedS": int(now() - started)}
         sleep(every)
 
@@ -2720,11 +2730,14 @@ def _deposit_from_duty_wallet(owner, key, amount, wallet, mine, save, out):
         send = min(amount, eth)
         plan = deposit_plan(owner, _text(send))
         send_key = _money_key(owner, key, "deposit", attempt)
+        transit_add(owner, "deposit", send, send_key)
         got = _butler(["bevo-wallet", "withdraw", "--wallet", str(wallet["walletId"]), "--amount", _text(send),
                        "--token", "usdc", "--to", plan["depositAddress"], "--chain-id", str(plan["chainId"]),
                        "--idempotency-key", send_key, "--json"], timeout=300)
         out["depositUsd"] = float(send)
         verdict = _placed(got)
+        if verdict in ("wait", "refused") or got.get("status") == "manual_signing_required":
+            transit_forget(owner, send_key)
         if verdict == "unknown":
             return {"status": "depositing", **out}
         if verdict == "wait":
@@ -2933,21 +2946,75 @@ def withdraw(owner, amount, network, key, place=True):
         return ready
     body = {"customer_withdrawal_id": wid, "symbol": "USDC", "network": net, "amount": _text(usdc),
             "address": checksum(owner), "from": {"id": str(acct.get("accountID")), "wallet": "margin"}}
+    transit_add(owner, "withdrawal", usdc, wid)
     try:
         got = call(owner, "POST", "/v1/withdraw", body)
     except ApiError as e:
+        if e.status < 500:
+            transit_forget(owner, wid)
         if e.code in ("withdrawal_address_not_found", "withdrawal_try_later"):
             wait = acct.get("cooldownPeriodSecs")
             raise Refused(f"Ondo is not taking a withdrawal to the owner's wallet yet ({e.code}" +
                           (f", cooldown {wait}s" if wait else "") + "): a newly added address can have to wait. "
                           "Nothing was withdrawn; run the same `confirm` again later")
         raise
+    transit_update(owner, wid, id=got.get("withdrawal_id"), txid=got.get("hash"))
     _expect_withdrawal(owner)
     return {"withdrawalId": got.get("withdrawal_id"), "status": got.get("withdrawal_status"), "amountUsd": float(usdc),
             "feeUsd": _f(acct.get("withdrawalFeeUSD")), "to": checksum(owner), "network": net,
             "chainId": CHAIN_IDS[net], "txid": got.get("hash"),
             "note": "the whole amount lands in the owner's wallet on this chain; Ondo's fee was taken on top. "
                     "`withdrawals` shows when"}
+
+
+TRANSIT_KEEP_S = 30 * 86400
+
+
+def transit_records(owner):
+    """What this skill sent to or from Ondo for `owner` and has not seen land: one row per deposit or
+    withdrawal, written before the send so the chat path and the teardown path share one record."""
+    book = _read_json(TRANSIT_FILE)
+    rows = book.get(owner) if isinstance(book, dict) else None
+    return [r for r in rows if isinstance(r, dict) and r.get("kind") in ("deposit", "withdrawal") and r.get("ref")
+            and D(r.get("usd") or 0) > 0] if isinstance(rows, list) else []
+
+
+def _transit_edit(owner, change):
+    try:
+        with _Locked(TRANSIT_FILE + ".lock"):
+            book = _read_json(TRANSIT_FILE)
+            book = book if isinstance(book, dict) else {}
+            now = time.time()
+            for slot in list(book):
+                rows = book[slot] if isinstance(book[slot], list) else []
+                book[slot] = [r for r in rows if isinstance(r, dict) and now - float(r.get("at") or 0) <= TRANSIT_KEEP_S]
+                if not book[slot]:
+                    del book[slot]
+            rows = change(book.get(owner, []))
+            if rows:
+                book[owner] = rows
+            else:
+                book.pop(owner, None)
+            _write_private(TRANSIT_FILE, book)
+    except OSError as e:
+        raise Refused(f"the money in transit could not be recorded ({e}); nothing was sent")
+
+
+def transit_add(owner, kind, usd, ref, source=None):
+    row = {"kind": kind, "usd": _text(usd), "ref": str(ref), "at": time.time(), "source": source}
+    _transit_edit(owner, lambda rows: [r for r in rows if r.get("ref") != row["ref"]] + [row])
+
+
+def transit_update(owner, ref, **fields):
+    _transit_edit(owner, lambda rows: [{**r, **fields} if r.get("ref") == str(ref) else r for r in rows])
+
+
+def transit_forget(owner, ref=None, source=None, usd=None):
+    def keep(r):
+        if ref is not None:
+            return r.get("ref") != str(ref)
+        return not (r.get("source") == source and r.get("usd") == _text(usd))
+    _transit_edit(owner, lambda rows: [r for r in rows if keep(r)])
 
 
 # Ondo's list answers WITHDRAWAL_PENDING / WITHDRAWAL_SUCCESS (seen 2026-11-30), its withdraw call

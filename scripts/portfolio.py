@@ -7,6 +7,9 @@ signs, never signs in and never writes the vault.
 Ondo shows an account only to its own sign-in, so the read goes under the session ondo.py
 keeps in the vault for that wallet. No session there means this butler never opened an
 account for the wallet (`not_used`); one that has run out is `NO_CREDENTIAL`.
+
+The full read also prints `closeOut`, the close-out view venue.py builds and `venue.py precheck` prints
+from the same function. An error answer carries `knownAccount: true` when the wallet has an account here.
 """
 import datetime
 import json
@@ -147,15 +150,24 @@ def session_fetch(address, vault=None, http=None):
     if not key:
         raise Failure("NO_CREDENTIAL", "this wallet's Ondo account has no API key; `ondo.py login` makes one")
 
-    def fetch(path):
+    def fetch(path, body=None):
         try:
+            if body is not None:
+                return http("POST", path, body=body, timeout=TIMEOUT, api_key=key)
             return http("GET", path, timeout=TIMEOUT, api_key=key)
         except (ondo.ApiError, ondo.Refused) as e:
             raise _failure(e)
     return fetch
 
 
-def read(address, what=None, fetch=None):
+def read(address, what=None, fetch=None, book=None):
+    if what is None:
+        import venue
+        view = venue.close_out(address, fetch, book)
+        if view is None:
+            return {"ok": True, "status": "not_used"}
+        data = to_portfolio(address, view["_balance"], view["_positions"], view["_orders"])
+        return {"ok": True, "status": "done", "data": data, "closeOut": venue.public(view)}
     fetch = fetch or session_fetch(address)
     if fetch is None:
         return {"ok": True, "status": "not_used"}
@@ -163,12 +175,20 @@ def read(address, what=None, fetch=None):
         data = {"positions": to_portfolio(address, {}, get_positions(fetch), [])["positions"]}
     elif what == "orders":
         data = {"orders": to_portfolio(address, {}, [], get_open_orders(fetch))["orders"]}
-    elif what == "balances":
+    else:
         whole = to_portfolio(address, get_balances(fetch), [], [])
         data = {"valueUsd": whole["valueUsd"], "availableUsd": whole["availableUsd"]}
-    else:
-        data = to_portfolio(address, get_balances(fetch), get_positions(fetch), get_open_orders(fetch))
     return {"ok": True, "status": "done", "data": data}
+
+
+def _known_account(address):
+    try:
+        if ondo.transit_records(address):
+            return True
+        session = ondo._vault("read", address).get("session")
+        return bool(isinstance(session, dict) and session.get("termsAccepted"))
+    except Exception:
+        return False
 
 
 def _args(argv):
@@ -190,6 +210,7 @@ def _args(argv):
 
 
 def main(argv):
+    address = None
     try:
         what, address = _args(argv)
         out = read(address, what)
@@ -198,6 +219,8 @@ def main(argv):
     except Exception as e:
         out = {"ok": False, "status": "error", "data": None,
                "error": {"code": "UNEXPECTED", "message": f"{type(e).__name__}: {e}"[:200]}}
+    if out["status"] == "error" and address and _known_account(address):
+        out["knownAccount"] = True
     print(json.dumps(out))
     return 0
 

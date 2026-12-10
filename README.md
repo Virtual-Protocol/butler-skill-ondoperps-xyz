@@ -92,20 +92,44 @@ set that duty to sign by itself.
 **Deleting a duty** closes its Ondo account out through `metadata.butler.venue`
 (`scripts/venue.py`, virtuals-agent `docs/skills-contract.md`):
 
-- `precheck` reports the account's withdrawable cash (less Ondo's fee), its positions and
+- `precheck` prints what `portfolio.py` carries as `closeOut`, from one function (`close_out` in
+  `scripts/venue.py`): the account's withdrawable cash (less Ondo's fee), its positions and
   orders, and any deposit or withdrawal still on its way as in transit. A balance smaller
   than Ondo's withdrawal fee is a `held` row, which never blocks a delete. A wallet with
   no session in the vault is empty; an account that cannot be read is unreadable, never
   empty.
-- `withdraw --all` cancels every order, closes every position at the market (within 5%),
-  and withdraws the cash to the duty's own wallet on Ethereum, the only address it ever
-  names. `--cash` leaves positions open. It signs as the duty's wallet through
-  `acp wallet sign-message --auto-execute` (Ondo's sign-in when the session has run out,
+- `withdraw --all` cancels every order, closes every position the book can take within 10% of
+  Ondo's mark price or at most $1 over it for the whole position, and withdraws the cash once, after
+  the closes, to the duty's own wallet on Ethereum, the only address it ever names. Each close is a
+  reduce-only IOC limit at the worst price that rule allows, so a book that moves cannot fill it worse;
+  Ondo supports the limit, so no extra book check is needed. A position the rule does not close is
+  `kept` as `price_too_far`, or `no_counterparty` when that side of the book is empty or too thin for
+  the whole size; the next pass tries again. `--cash` leaves positions open. It signs as the duty's
+  wallet through `acp wallet sign-message --auto-execute` (Ondo's sign-in when the session has run out,
   and the withdrawal address the first time), and runs only for the wallet the Butler
   pinned (`BEVO_SIGNER_ADDRESS`). The pinned vault takes no writes, so a session renewed
   there lives for that run only.
 - The cash is `pending` until Ondo pays out; the next precheck shows it in transit and
   the delete waits for it.
+
+## Money in transit
+
+| Flow | Normally takes | How the skill knows it landed |
+| --- | --- | --- |
+| Deposit (USDC on Ethereum to the account's deposit address) | minutes, once the network confirms | Ondo's `deposits` list marks a row of about the amount `confirmed` |
+| Withdrawal (`withdraw`, to the wallet on Ethereum) | minutes | Ondo's withdrawal status for the id it was filed under (`complete`) |
+
+The skill writes a record (`$ONDO_PERPS_HOME`, default `~/.ondo-perps/in-transit.json`) before it
+sends a withdrawal, a deposit from a duty's wallet, or starts `wait-deposit`, so a chat and a teardown
+share it. A rejected send, or a `wait-deposit` that times out with nothing seen, drops its record. A
+deposit record is settled by one credited row within 3% of its amount, a row proving one record only. A
+withdrawal record is settled by Ondo's final status; if Ondo has never heard of its key after 15
+minutes it never left. Records whose rows are still pending count in `inTransitUsd`, and so does
+anything in Ondo's own lists that is not final and has no record (the last resort when a record is
+lost). A record Ondo marks failed, or still open after 2 hours, makes the venue unreadable, with the
+amount and when it left in the reason; an error answer then carries `knownAccount: true`. The skill
+reads no chain: Ondo's own status is its only proof, since it hands back a transaction id only after
+the payout. `holdUntil` is always null: Ondo publishes no date until which cash is held.
 
 **Two things in the container stand between this and a working teardown:**
 

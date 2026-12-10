@@ -1,6 +1,8 @@
 """`scripts/portfolio.py`: Ondo's reads as `portfolio/v1`, with no network."""
 import contextlib
 import io
+import os
+import tempfile
 import json
 import pathlib
 import sys
@@ -12,6 +14,8 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, str(SCRIPTS))
 import ondo  # noqa: E402
 import portfolio  # noqa: E402
+import venue  # noqa: E402
+from decimal import Decimal  # noqa: E402
 
 WALLET = "0x" + "11" * 20
 BALANCE = {"marginBalance": "152.4", "availableMargin": "101.25", "walletBalance": "150"}
@@ -81,7 +85,20 @@ class ToPortfolioTest(unittest.TestCase):
         self.assertEqual(portfolio.to_portfolio(WALLET, {"marginBalance": "-4"}, [], [])["valueUsd"], 0)
 
 
+BOOK = ([(Decimal("99.9"), Decimal("50"))], [(Decimal("100.1"), Decimal("50"))])
+
+
 class ReadTest(unittest.TestCase):
+    def setUp(self):
+        self.saved = (ondo._book, ondo._vault, ondo.TRANSIT_FILE)
+        ondo._book = lambda market: BOOK
+        ondo._vault = vault({})
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        ondo.TRANSIT_FILE = os.path.join(self.tmp.name, "in-transit.json")
+        self.addCleanup(lambda: (setattr(ondo, "_book", self.saved[0]), setattr(ondo, "_vault", self.saved[1]),
+                                 setattr(ondo, "TRANSIT_FILE", self.saved[2])))
+
     def run_main(self, session, answers, argv=None, state="ok"):
         http = ondo_api(answers)
         real = portfolio.session_fetch
@@ -135,6 +152,46 @@ class ReadTest(unittest.TestCase):
         for argv in ([], ["--address", "nope"], ["--address", WALLET, "--sign"]):
             got, _ = self.run_main(LIVE, api, argv)
             self.assertEqual(got["error"]["code"], "BAD_ARGS")
+
+    def test_a_done_read_carries_the_close_out_view_and_narrow_reads_do_not(self):
+        api = {"/v1/perps/balance": {**BALANCE, "withdrawableMargin": "101.25"}, "/v1/perps/positions": [POSITION],
+               "/v1/perps/orders": ORDERS[:1], "/v1/account": {"withdrawalFeeUSD": "1"}}
+        got, _ = self.run_main(LIVE, api)
+        close = got["closeOut"]
+        self.assertEqual((close["freeUsd"], close["inTransitUsd"], close["holdUntil"]), (100.25, 0.0, None))
+        row = close["positions"][0]
+        self.assertEqual((row["key"], row["size"], row["fairPrice"], row["fairSource"], row["closePrice"],
+                          row["entryPrice"], row["expiresAt"], row["closable"]),
+                         ("NVDA-USD.P", 3.0, 99.2, "mark", 100.1, 100.0, None, True))
+        self.assertEqual([o["key"] for o in close["orders"]], ["o1", "o1"])
+        self.assertNotIn("closeOut", self.run_main(LIVE, api, ["balances", "--address", WALLET])[0])
+
+    def test_a_missing_mark_falls_back_to_the_mid_and_a_thin_book_is_not_closable(self):
+        api = {"/v1/perps/balance": BALANCE, "/v1/perps/positions": [{**POSITION, "markPrice": None}],
+               "/v1/perps/orders": [], "/v1/account": {}}
+        row = self.run_main(LIVE, api)[0]["closeOut"]["positions"][0]
+        self.assertEqual((row["fairPrice"], row["fairSource"]), (100.0, "mid"))
+        ondo._book = lambda market: ([(Decimal("99.9"), Decimal("1"))], [(Decimal("100.1"), Decimal("1"))])
+        row = self.run_main(LIVE, api)[0]["closeOut"]["positions"][0]
+        self.assertEqual(row["closable"], False)
+        ondo._book = lambda market: ([], [])
+        row = self.run_main(LIVE, api)[0]["closeOut"]["positions"][0]
+        self.assertEqual((row["closePrice"], row["fairPrice"], row["closable"]), (None, None, False))
+
+    def test_an_error_carries_known_account_only_when_the_wallet_has_an_account(self):
+        down = {"/v1/perps/balance": ondo.ApiError("x", "y", 503)}
+        ondo._vault = vault({"termsAccepted": True})
+        got, _ = self.run_main(LIVE, down)
+        self.assertEqual((got["error"]["code"], got["knownAccount"]), ("VENUE_DOWN", True))
+        ondo._vault = vault({})
+        self.assertNotIn("knownAccount", self.run_main(LIVE, down)[0])
+        ondo._vault = lambda *a, **k: (_ for _ in ()).throw(ondo.Refused("no vault"))
+        self.assertNotIn("knownAccount", self.run_main(LIVE, down)[0])
+        got, _ = self.run_main(LIVE, down, ["--address", "nope"])
+        self.assertNotIn("knownAccount", got)
+        ondo._vault = vault({})
+        ondo.transit_add(WALLET, "withdrawal", Decimal("5"), "k")
+        self.assertTrue(self.run_main(LIVE, down)[0]["knownAccount"])
 
 
 if __name__ == "__main__":
