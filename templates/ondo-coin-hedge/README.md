@@ -34,6 +34,7 @@ new wallet (`"wallet": "new"`), `"autoExecute": true` and a funding card of at l
 | `RUN_DAYS` | optional: close this many days after opening |
 | `FUNDING_WARN_DAYS` | 14 by default: tell the owner once shorts have paid over this many days |
 | `FUNDING_CLOSE_DAYS` | 28 by default: close once shorts have paid over this many days; 0 never closes for funding |
+| `LANGUAGE` | `en`, `ko` or `zh`: every note's language, for good; the chat's when filed, else the owner's app language |
 
 The owner hears these before agreeing: opening and closing cost about 1.3% of the position, most of
 it Butler's fee on the two coin swaps, so it takes about six weeks of funding and rewards to earn
