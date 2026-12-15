@@ -1,5 +1,29 @@
 # Changelog
 
+## 0.4.0
+
+- **Teardown under an idempotency key.** `venue.py withdraw` takes `--idempotency-key <key>`
+  (`^[A-Za-z0-9:_-]{1,96}$`, refused otherwise). Its labels come from the key and an attempt number
+  (`<key>-cancel-1`, `<key>-<market>-<n>`, `<key>-withdraw-<n>`, n up to 20). A re-run reads the
+  earlier labels first: a live close is waited for, a filled one is never resent, an unfilled or
+  partly filled one is followed by the remainder under the next n; a further withdrawal goes only once
+  every earlier one is complete or failed and none is open. Without a key nothing changes.
+- **A withdrawal Ondo accepted is `moved`** (txHash null until known), no longer `pending`: it counts
+  as gone.
+- **`empty` and `withdrawalSent` on every withdraw answer.** `empty` is true only when nothing is
+  pending and nothing is kept but dust under Ondo's fee; `withdrawalSent` is the USD of every
+  withdrawal under the key that did not fail, across runs, or this run's alone without a key. Never
+  `holdUntil`.
+- **`portfolio.py` run as a script** keeps a close-out failure's own error code (it was reported as
+  `UNEXPECTED`, because `venue` imported a second copy of the module).
+- **The Platforms row adds up.** A position's `valueUsd` is its share of the equity (margin plus
+  unrealised profit or loss, scaled as `closeOut` does), not its notional, which moved into `details`.
+  The full read adds `summary` lines `cash`, `maintenance_margin`, `margin_used` and `available`, so
+  `valueUsd` = cash + positions and agrees with `closeOut`.
+- **A withdrawal status Ondo cannot answer makes the venue unreadable**, instead of counting the
+  withdrawal as still moving. Only `not_found` is read as "not sent yet".
+- README `## Notices`: none; SKILL.md says the skill emits no notices.
+
 ## 0.3.0
 
 - **Every duty template is named in `SKILL.md`.** Duty usage lists `ondo-trade`,

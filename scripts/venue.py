@@ -2,7 +2,7 @@
 """Closing a duty wallet out of Ondo Perps, for the Butler's teardown (`metadata.butler.venue`).
 
     venue.py precheck --walletid <id> --address 0x... --json
-    venue.py withdraw --walletid <id> --address 0x... (--all|--cash) --json
+    venue.py withdraw --walletid <id> --address 0x... (--all|--cash) --json [--idempotency-key <key>]
 
 `precheck` says what the wallet's Ondo account still holds and changes nothing; it prints what
 `close_out` reads, the same reading `portfolio.py` carries as `closeOut`. `withdraw` cancels every
@@ -15,6 +15,7 @@ Ondo shows an account only to its own sign-in, so both read the session ondo.py 
 vault for the wallet. `withdraw` signs as the duty's wallet, hands-free, and only as the one
 the Butler pinned.
 """
+import hashlib
 import json
 import os
 import re
@@ -46,6 +47,11 @@ DELIVERED_KEEP_S = 1800
 MOVES_MAX = 50
 CASH_ONCE_TITLE = "cash comes out once every position is closed"
 DUST_TITLE = "Ondo balance smaller than Ondo's withdrawal fee"
+KEY_RE = re.compile(r"[A-Za-z0-9:_-]{1,96}")
+LABEL_MAX = 64
+ATTEMPTS_MAX = 20
+LIVE_ORDER_STATES = ("open", "pending", "new", "untriggered", "partially_filled", "partiallyfilled")
+WAIT_TITLE = "cash waits for the withdrawal already on its way to land"
 
 
 def _usd(value):
@@ -156,7 +162,9 @@ def in_transit(address, fetch, now=None):
                     if row is not None:
                         used_withdrawals.add(row)
                 except portfolio.Failure as e:
-                    if "not_found" in str(e) and stamp - sent > NEVER_SENT_S:
+                    if "not_found" not in str(e):
+                        raise
+                    if stamp - sent > NEVER_SENT_S:
                         continue
         if state in OK_STATES:
             done = _delivered(address, rec, stamp)
@@ -270,6 +278,10 @@ def worst_price(side, size, fair):
     return fair - room if side == "long" else fair + room
 
 
+def position_worth(p):
+    return _usd(ondo.D(p.get("usedMargin") or 0) + ondo.D(p.get("unrealizedPnl") or 0))
+
+
 def position_rows(positions, book):
     books, rows = {}, []
     for p in positions:
@@ -294,8 +306,7 @@ def position_rows(positions, book):
             closable, reason = False, "close_failed"
         else:
             closable, reason = close_verdict(side, size, fair, close, whole)
-        worth = ondo.D(p.get("usedMargin") or 0) + ondo.D(p.get("unrealizedPnl") or 0)
-        rows.append({"key": market, "title": f"{market} {side} {ondo._text(qty)}", "valueUsd": _usd(worth),
+        rows.append({"key": market, "title": f"{market} {side} {ondo._text(qty)}", "valueUsd": position_worth(p),
                      "size": -size if side == "short" else size, "fairPrice": fair, "fairSource": source, "closePrice": close,
                      "entryPrice": portfolio._num(p.get("averageEntryPrice"), 0), "expiresAt": None,
                      "closable": closable, "reason": reason, "side": side, "raw": p})
@@ -355,7 +366,7 @@ def close_out(address, fetch=None, book=None, now=None):
     if sent_to:
         view["depositTo"] = sent_to
     view["steps"] = steps(view, moving["items"], [r["reason"] for r in rows if not r["closable"] and r["reason"]])
-    view.update({"_balance": balance, "_positions": positions, "_orders": orders})
+    view.update({"_balance": balance, "_positions": positions, "_orders": orders, "_account": account})
     return view
 
 
@@ -394,7 +405,96 @@ def _memory_vault(real):
     return vault
 
 
-def withdraw(address, everything, now=time.time):
+def _label(key, stamp, part, n=1):
+    if key is None:
+        return f"teardown-{stamp}-{part}"
+    label = f"{key}-{part}-{n}"
+    if len(label) > LABEL_MAX:
+        label = f"{hashlib.sha256(key.encode()).hexdigest()[:24]}-{part}-{n}"
+    return label[:LABEL_MAX]
+
+
+def _close_label(address, key, stamp, name):
+    if key is None:
+        return _label(None, stamp, name), None
+    for n in range(1, ATTEMPTS_MAX + 1):
+        label = _label(key, stamp, name, n)
+        order = ondo._order_by_key(address, ondo._client_id(label))
+        if order is None:
+            return label, None
+        if str(order.get("status") or "").lower() in LIVE_ORDER_STATES:
+            return None, "a close placed under this key is still open at Ondo"
+    return None, f"{ATTEMPTS_MAX} closes were already placed under this key"
+
+
+def _withdrawal_usd(address, rec, got, rows):
+    if rec:
+        return ondo.D(rec["usd"])
+    for field in ("amount", "size"):
+        if got.get(field) not in (None, ""):
+            return abs(ondo.D(got[field]))
+    if got.get("withdrawal_id"):
+        if rows[0] is None:
+            rows[0] = ondo.call(address, "GET", "/v1/wallet/withdrawals") or []
+        row = next((w for w in rows[0] if str(w.get("withdrawal_id")) == str(got["withdrawal_id"])), None)
+        if row:
+            return abs(ondo.D(row.get("size") or 0))
+    return Decimal(0)
+
+
+def _key_withdrawals(address, key, stamp, remote=True):
+    records = {r["ref"]: r for r in ondo.transit_records(address) if r.get("kind") == "withdrawal"}
+    rows = [None]
+    sent, still_open, free_label = Decimal(0), False, None
+    for n in range(1, ATTEMPTS_MAX + 1):
+        label = _label(key, stamp, "withdraw", n)
+        rec = records.get(ondo._client_id(label))
+        if not remote:
+            if rec is None:
+                break
+            sent += ondo.D(rec["usd"])
+            continue
+        try:
+            got = ondo.call(address, "POST", "/v1/get_withdrawal_status",
+                            {"customer_withdrawal_id": ondo._client_id(label)}) or {}
+        except ondo.ApiError as e:
+            if "not_found" not in e.code:
+                raise
+            got = None
+        if got is None or not got.get("withdrawal_id"):
+            if rec is not None and stamp - float(rec.get("at") or 0) <= NEVER_SENT_S:
+                sent += ondo.D(rec["usd"])
+                still_open = True
+                continue
+            free_label = label
+            break
+        state = ondo.transfer_status(got.get("withdrawal_status"))
+        if state in BAD_STATES:
+            continue
+        sent += _withdrawal_usd(address, rec, got, rows)
+        if state not in OK_STATES:
+            still_open = True
+    if remote and not still_open:
+        if rows[0] is None:
+            rows[0] = ondo.call(address, "GET", "/v1/wallet/withdrawals") or []
+        still_open = any(ondo.transfer_status(w.get("status")) not in SETTLED for w in rows[0])
+    return {"sent": float(sent), "open": still_open, "next": free_label}
+
+
+def _finish(out, sent, history=None):
+    out["empty"] = not out["pending"] and all(k["reason"] == "below_minimum" for k in out["kept"])
+    out["withdrawalSent"] = round(sent + (history["sent"] if history else 0.0), 6)
+    return out
+
+
+def done_nothing(everything):
+    return {"venue": VENUE, "mode": "all" if everything else "cash", "moved": [], "pending": [], "kept": [],
+            "empty": True, "withdrawalSent": 0}
+
+
+def withdraw(address, everything, now=time.time, key=None):
+    if key is not None and not KEY_RE.fullmatch(key):
+        raise ondo.Refused("--idempotency-key is 1 to 96 letters, digits, `:`, `_` or `-`")
     mode = "all" if everything else "cash"
     out = {"venue": VENUE, "mode": mode, "moved": [], "pending": [], "kept": []}
     started = now()
@@ -404,11 +504,11 @@ def withdraw(address, everything, now=time.time):
     ondo.KEYS_PERSIST = False
     ondo._vault = _memory_vault(ondo._vault)
     if not ondo._session(address).get("termsAccepted"):
-        return out
+        return _finish(out, 0.0, _key_withdrawals(address, key, stamp, remote=False) if key else None)
 
     live = ondo._live_orders(address)
     if live:
-        got = ondo.cancel_many(address, False, None, [o["orderId"] for o in live], f"teardown-{stamp}-cancel")
+        got = ondo.cancel_many(address, False, None, [o["orderId"] for o in live], _label(key, stamp, "cancel"))
         for f in got.get("notCancelled") or []:
             out["kept"].append({"key": str(f.get("orderId")), "title": f"order not cancelled ({f.get('why')})",
                                 "valueUsd": 0, "reason": "close_failed"})
@@ -426,13 +526,22 @@ def withdraw(address, everything, now=time.time):
         if now() - started > BUDGET:
             out["pending"].append({"key": name, "title": title, "valueUsd": value, "approvalId": None})
             continue
+        label, waiting = _close_label(address, key, stamp, name)
+        if label is None:
+            out["kept"].append({"key": name, "title": f"{title}: {waiting}"[:200], "valueUsd": value,
+                                "reason": "close_failed"})
+            continue
         bound = worst_price(row["side"], abs(row["size"]), row["fairPrice"])
         try:
-            done = ondo.close_position(address, name, None, None, f"teardown-{stamp}-{name}", worst=bound)
+            done = ondo.close_position(address, name, None, None, label, worst=bound)
         except ondo.Refused as e:
             closed = "nobody is quoting" in str(e) or "closed" in str(e).lower()
             out["kept"].append({"key": name, "title": f"{title}: {e}"[:200], "valueUsd": value,
                                 "reason": "not_closable" if closed else "close_failed"})
+            continue
+        if done.get("replayed"):
+            out["kept"].append({"key": name, "title": f"{title}: a close was already placed under this key"[:200],
+                                "valueUsd": value, "reason": "close_failed"})
             continue
         if done.get("stillOpen"):
             left = ondo.D(done["stillOpen"])
@@ -446,8 +555,9 @@ def withdraw(address, everything, now=time.time):
         else:
             out["moved"].append({"key": name, "title": f"closed {title}", "valueUsd": value, "txHash": None})
 
+    history = _key_withdrawals(address, key, stamp) if key else None
     if out["pending"]:
-        return out
+        return _finish(out, 0.0, history)
 
     account = ondo.call(address, "GET", "/v1/account")
     sendable, free = _sendable(ondo.call(address, "GET", "/v1/perps/balance"), account)
@@ -455,32 +565,40 @@ def withdraw(address, everything, now=time.time):
         if sendable > 0:
             out["pending"].append({"key": "cash", "title": CASH_ONCE_TITLE, "valueUsd": float(sendable),
                                    "approvalId": None})
-        return out
+        return _finish(out, 0.0, history)
     if sendable <= 0:
         if free >= CENT:
-            out["kept"].append({"key": "dust", "title": "Ondo balance smaller than Ondo's withdrawal fee",
-                                "valueUsd": _usd(free), "reason": "below_minimum"})
-        return out
+            out["kept"].append({"key": "dust", "title": DUST_TITLE, "valueUsd": _usd(free), "reason": "below_minimum"})
+        return _finish(out, 0.0, history)
     cash = {"key": "cash", "title": "USDC to this wallet on Ethereum", "valueUsd": float(sendable)}
+    if history and history["open"]:
+        out["pending"].append({**cash, "title": WAIT_TITLE, "approvalId": None})
+        return _finish(out, 0.0, history)
+    if history and history["next"] is None:
+        out["kept"].append({**cash, "title": f"{ATTEMPTS_MAX} withdrawals were already filed under this key",
+                            "reason": "refused"})
+        return _finish(out, 0.0, history)
+    label = history["next"] if history else _label(None, stamp, "withdraw")
     try:
-        got = ondo.withdraw(address, ondo._text(sendable), None, f"teardown-{stamp}-withdraw")
+        got = ondo.withdraw(address, ondo._text(sendable), None, label)
     except ondo.Refused as e:
         out["kept"].append({**cash, "title": f"{cash['title']}: {e}"[:200], "reason": "refused"})
-        return out
+        return _finish(out, 0.0, history)
+    if got.get("replayed"):
+        out["pending"].append({**cash, "title": WAIT_TITLE, "approvalId": None})
+        return _finish(out, 0.0, history)
     if got.get("needsApproval"):
         # The duty's wallet did not sign by itself, so nothing was sent and the money is still at Ondo.
         out["kept"].append({**cash, "title": f"{cash['title']}: the wallet did not sign by itself", "reason": "refused"})
-    elif got.get("txid"):
-        out["moved"].append({**cash, "txHash": str(got["txid"])})
-    else:
-        out["pending"].append({**cash, "approvalId": None})
-    return out
+        return _finish(out, 0.0, history)
+    out["moved"].append({**cash, "txHash": str(got["txid"]) if got.get("txid") else None})
+    return _finish(out, float(sendable), history)
 
 
 def _args(argv):
     if not argv or argv[0] not in ("precheck", "withdraw"):
         raise ondo.Refused("the command is precheck or withdraw")
-    cmd, address, mode, i = argv[0], None, None, 1
+    cmd, address, mode, key, i = argv[0], None, None, None, 1
     while i < len(argv):
         arg = argv[i]
         if arg == "--address" and i + 1 < len(argv):
@@ -489,12 +607,16 @@ def _args(argv):
             i += 1
         elif arg in ("--all", "--cash") and cmd == "withdraw" and mode is None:
             mode = arg
+        elif arg == "--idempotency-key" and cmd == "withdraw" and key is None and i + 1 < len(argv):
+            key, i = argv[i + 1], i + 1
+            if not KEY_RE.fullmatch(key):
+                raise ondo.Refused("--idempotency-key is 1 to 96 letters, digits, `:`, `_` or `-`")
         elif arg != "--json":
             raise ondo.Refused(f"unknown argument {arg}")
         i += 1
     # The Butler asks about a duty's Solana wallet too; Ondo has no account for one.
     if address and re.fullmatch(r"[1-9A-HJ-NP-Za-km-z]{32,44}", address):
-        return cmd, None, mode == "--all"
+        return cmd, None, mode == "--all", key
     if not address or not re.fullmatch(r"0x[0-9a-fA-F]{40}", address):
         raise ondo.Refused("--address is the wallet's 0x or Solana address")
     if cmd == "withdraw" and mode is None:
@@ -502,18 +624,17 @@ def _args(argv):
     pinned = os.environ.get("BEVO_SIGNER_ADDRESS")
     if cmd == "withdraw" and (not pinned or pinned.lower() != address.lower()):
         raise ondo.Refused("withdraw runs only for the wallet the Butler pinned (BEVO_SIGNER_ADDRESS)")
-    return cmd, address.lower(), mode == "--all"
+    return cmd, address.lower(), mode == "--all", key
 
 
 def main(argv):
     cmd = argv[0] if argv else ""
     try:
-        cmd, address, everything = _args(argv)
+        cmd, address, everything, key = _args(argv)
         if address is None:
-            out = (_empty() if cmd == "precheck" else
-                   {"venue": VENUE, "mode": "all" if everything else "cash", "moved": [], "pending": [], "kept": []})
+            out = _empty() if cmd == "precheck" else done_nothing(everything)
         else:
-            out = precheck(address) if cmd == "precheck" else withdraw(address, everything)
+            out = precheck(address) if cmd == "precheck" else withdraw(address, everything, key=key)
     except Exception as e:
         if cmd != "precheck":
             # Not the contract's shape on purpose: the Butler then treats the venue as not emptied.

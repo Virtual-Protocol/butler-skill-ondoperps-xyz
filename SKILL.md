@@ -1,7 +1,7 @@
 ---
 name: ondoperps-xyz
 description: Leveraged perps on Ondo Perps, only when the owner names Ondo (or a pre-IPO perp only Ondo has, e.g. OpenAI, Anthropic) - browse, trade, fund, withdraw. No venue named is acp trade, not this.
-version: 0.3.0
+version: 0.4.0
 metadata: {"butler":{"moneyMoving":true,"keywords":["ondo","ondo perps","ondoperps","ondo perpetuals","ondo markets","trade on ondo","long on ondo","short on ondo","pre-ipo perp","openai perp","anthropic perp","my ondo position","close my ondo","ondo balance","ondo account","deposit to ondo","withdraw from ondo","ondo stop loss","ondo take profit","ondo limit order","cancel my ondo order","ondo points","ondo rewards","ondo delta neutral","ondo duty"],"requires":{"bins":["python3","cat","bevo-read","bevo-wallet","node","acp"]},"venue":{"id":"ondo-perps","precheck":["python3","scripts/venue.py","precheck"],"withdraw":["python3","scripts/venue.py","withdraw"]},"portfolio":{"script":"scripts/portfolio.py","site":"https://ondoperps.xyz","name":"Ondo Perps","chains":["evm"],"icon":"assets/icon.svg"},"templates":["ondo-trade","ondo-delta-neutral","ondo-coin-hedge"]}}
 ---
 
@@ -80,8 +80,11 @@ Run the ask's first command at once. Read a reference only when a step names it.
 
    ```sh
    python3 "${BEVO_SKILLS_DIR:-$HOME/skills}/ondoperps-xyz/scripts/ondo.py" deposit-plan --amount <USDC>
-   acp trade --token-in usdc --amount-in <amountUsd> --token-out usdc --chain-out 1 --recipient <depositAddress> --idempotency-key <KEY>:deposit
+   python3 "${BEVO_SKILLS_DIR:-$HOME/skills}/ondoperps-xyz/scripts/deposit.py" --amount-in <amountUsd> --recipient <depositAddress> --key <KEY>
    ```
+
+   `scripts/deposit.py` builds and runs the `acp trade` itself (its key is `<KEY>:deposit`): never
+   type the `acp trade` for a deposit.
 
    The bridge keeps under 1%; for an exact figure, send 1% more. Once the card is
    `confirmed` (step 10), not before: `wait-deposit --amount <amountUsd>`, then `follow_up`
@@ -167,7 +170,8 @@ Run the ask's first command at once. Read a reference only when a step names it.
 
 `scripts/portfolio.py` and `scripts/venue.py` are Butler's own reads (Platforms sync,
 close-out, teardown), never chat: "my Ondo positions" is `account` (step 1). Before
-touching either, read `references/account.md` and `references/helper.md`.
+touching either, read `references/account.md` and `references/helper.md`. This skill emits
+no notices: `portfolio.py` never prints `notices`.
 
 ### Duty usage
 
