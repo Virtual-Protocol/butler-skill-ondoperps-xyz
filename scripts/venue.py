@@ -29,7 +29,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import ondo  # noqa: E402
 import portfolio  # noqa: E402
 
-VENUE = ondo.COPY_VENUE
+VENUE = "ondo-perps"
 ROWS_MAX = 200
 CENT = Decimal("0.01")
 # The Butler kills a venue command at 120 s; what is not done by then is done on the next run.

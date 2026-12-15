@@ -17,7 +17,6 @@ until it is turned on there.
 - `venue.py withdraw` under a copy Stop's key (`copyexit:<stopId>`) labels its orders with the label
   bevo-server sanctions the exit by, and run with the key alone (an older copy program) answers
   `ok` and `holdUntil: null` too.
-- The venue id is now `ondoperps-xyz`, the registry name, as a copyable skill's must be.
 - A copy duty (`BEVO_COPY_SKILLS`, or an older runtime's `BEVO_COPY_SKILL`) never rings as a leader, and its
   setup bridge names no wallet: bevo-server runs it only from the wallet it picks, the copy's own.
 

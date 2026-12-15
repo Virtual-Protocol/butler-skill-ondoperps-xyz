@@ -2589,7 +2589,7 @@ BALANCE_ACTIONS = ("open", "close", "cancel", "stops", "withdraw", "open-batch",
 
 # ---- copy trading: what a leader's duty says, and only there ----------------------
 
-# The venue's id, equal to the registry name: copy reports and keys carry it.
+# The skill's registry name: copy fill keys carry it (the venue id, `ondo-perps`, is venue.py's).
 COPY_VENUE = "ondoperps-xyz"
 COPY_SCHEMA = 1
 # The least a copy deposits, and what a leader's account must hold free before it says ready.

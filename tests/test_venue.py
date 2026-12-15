@@ -124,7 +124,7 @@ class SolanaWalletTest(VenueTest):
 class PrecheckTest(VenueTest):
     def test_a_wallet_with_no_ondo_account_is_readable_and_empty(self):
         code, got = self.cli("precheck")
-        self.assertEqual((code, got["venue"], self.empty(got)), (0, "ondoperps-xyz", True))
+        self.assertEqual((code, got["venue"], self.empty(got)), (0, "ondo-perps", True))
         self.assertEqual(self.fake.calls, [])
 
     def test_it_lists_what_the_account_holds_and_changes_nothing(self):
@@ -524,7 +524,7 @@ class WithdrawTest(VenueTest):
         self.position()
         self.resting()
         code, got = self.cli("withdraw", "--all")
-        self.assertEqual((code, got["venue"], got["mode"], got["kept"]), (0, "ondoperps-xyz", "all", []))
+        self.assertEqual((code, got["venue"], got["mode"], got["kept"]), (0, "ondo-perps", "all", []))
         self.assertEqual(self.fake.orders["rest"]["status"], "canceled")
         close = next(b for _, p, b in self.fake.calls if p == "/v1/perps/orders" and b)
         self.assertEqual((close["side"], close["size"], close["reduceOnly"]), ("sell", "5", True))
