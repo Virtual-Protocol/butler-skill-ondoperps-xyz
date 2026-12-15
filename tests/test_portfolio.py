@@ -90,14 +90,16 @@ BOOK = ([(Decimal("99.9"), Decimal("50"))], [(Decimal("100.1"), Decimal("50"))])
 
 class ReadTest(unittest.TestCase):
     def setUp(self):
-        self.saved = (ondo._book, ondo._vault, ondo.TRANSIT_FILE)
+        self.saved = (ondo._book, ondo._vault, ondo.TRANSIT_FILE, ondo.DEPOSIT_TO_FILE)
         ondo._book = lambda market: BOOK
         ondo._vault = vault({})
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         ondo.TRANSIT_FILE = os.path.join(self.tmp.name, "in-transit.json")
+        ondo.DEPOSIT_TO_FILE = os.path.join(self.tmp.name, "deposit-to.json")
         self.addCleanup(lambda: (setattr(ondo, "_book", self.saved[0]), setattr(ondo, "_vault", self.saved[1]),
-                                 setattr(ondo, "TRANSIT_FILE", self.saved[2])))
+                                 setattr(ondo, "TRANSIT_FILE", self.saved[2]),
+                                 setattr(ondo, "DEPOSIT_TO_FILE", self.saved[3])))
 
     def run_main(self, session, answers, argv=None, state="ok"):
         http = ondo_api(answers)
@@ -158,7 +160,12 @@ class ReadTest(unittest.TestCase):
                "/v1/perps/orders": ORDERS[:1], "/v1/account": {"withdrawalFeeUSD": "1"}}
         got, _ = self.run_main(LIVE, api)
         close = got["closeOut"]
-        self.assertEqual((close["freeUsd"], close["inTransitUsd"], close["holdUntil"]), (100.25, 0.0, None))
+        self.assertEqual((close["freeUsd"], close["inTransitUsd"], close["holdUntil"]), (90.48, 0, None))
+        self.assertEqual(close["positions"][0]["valueUsd"], 61.92)
+        self.assertAlmostEqual(close["freeUsd"] + sum(p["valueUsd"] for p in close["positions"]),
+                               got["data"]["valueUsd"], places=6)
+        self.assertEqual((close["moves"], [s["key"] for s in close["steps"]]),
+                         ([], ["cancel_orders", "close_positions", "withdraw"]))
         row = close["positions"][0]
         self.assertEqual((row["key"], row["size"], row["fairPrice"], row["fairSource"], row["closePrice"],
                           row["entryPrice"], row["expiresAt"], row["closable"]),

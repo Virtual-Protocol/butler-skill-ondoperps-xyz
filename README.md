@@ -93,10 +93,14 @@ set that duty to sign by itself.
 (`scripts/venue.py`, virtuals-agent `docs/skills-contract.md`):
 
 - `precheck` prints what `portfolio.py` carries as `closeOut`, from one function (`close_out` in
-  `scripts/venue.py`): the account's withdrawable cash (less Ondo's fee), its positions and
-  orders, and any deposit or withdrawal still on its way as in transit. A balance smaller
-  than Ondo's withdrawal fee is a `held` row, which never blocks a delete. A wallet with
-  no session in the vault is empty; an account that cannot be read is unreadable, never
+  `scripts/venue.py`): the account's positions and orders, its cash, every deposit and
+  withdrawal still on its way as `moves`, Ondo's deposit address as `depositTo`, and the
+  `steps` `withdraw --all` still has to run. The entry adds up to Ondo's equity
+  (`marginBalance`): each position is its margin plus its unrealised profit or loss (never
+  below 0), and `freeUsd` is the rest, the margin behind resting orders included. Ondo's
+  withdrawal fee comes on top of a withdrawal, so it is not taken off. An account with no
+  position and no more than that fee is a `held` row, which never blocks a delete. A wallet
+  with no session in the vault is empty; an account that cannot be read is unreadable, never
   empty.
 - `withdraw --all` cancels every order, closes every position the book can take within 10% of
   Ondo's mark price or at most $1 over it for the whole position, and withdraws the cash once, after
@@ -120,34 +124,48 @@ set that duty to sign by itself.
 
 ## Money in transit
 
-| Flow | Normally takes | How the skill knows it landed |
-| --- | --- | --- |
-| Deposit (USDC on Ethereum to the account's deposit address) | minutes, once the network confirms | Ondo's `deposits` list marks a row of about the amount `confirmed` |
-| Withdrawal (`withdraw`, to the wallet on Ethereum) | minutes | Ondo's withdrawal status for the id it was filed under (`complete`) |
+| Flow | Sent by | Normally takes | How the skill knows it landed |
+| --- | --- | --- | --- |
+| Deposit, chat (USDC on Ethereum to the account's deposit address) | `ondo.py ready`: `acp trade --token-in usdc ... --recipient <deposit address>`, then `wait-deposit`; a chat sends it, a duty's own run never does | minutes, once the network confirms | Ondo's `deposits` list marks a row of about the amount `confirmed`; an `in` move with the `acp trade` id when known |
+| Deposit, duty wallet (the wallet's own USDC on Ethereum to the deposit address) | `ondo.py ready --deposit`: `bevo-wallet withdraw --token usdc --to <deposit address>`, run by a duty's own run (`ondo-trade`, `ondo-delta-neutral`) | minutes, once the network confirms | Ondo's `deposits` list marks a row of about the amount `confirmed`; an `in` move with the wallet's USDC on Ethereum before the send |
+| Bridge, duty wallet (USDC from Base to the wallet's own address on Ethereum, ahead of the deposit) | `ondo.py ready --deposit`: `acp trade --chain-in 8453 --chain-out 1 --wallet <id>`, run by a duty's own run | minutes | the same key's `bevo.settled` answer (`_ledger_fate`) and the wallet's USDC on Ethereum; no Ondo row exists for it |
+| Withdrawal (`withdraw`, to the wallet on Ethereum) | `ondo.py withdraw` (`/v1/withdraw`) after the owner's confirm in chat; `venue.py withdraw` for a duty's teardown, which signs hands-free | minutes | Ondo's withdrawal status for the id it was filed under (`complete`); an `out` move with the wallet's USDC on Ethereum read just before the send |
+| Hyperliquid funding (`ondo-delta-neutral` only: USDC from Base to Hyperliquid) | `acp trade --token-in usdc --chain-out <Hyperliquid>`, placed by the duty's own run under the ref `fund` | minutes | the duty reads `acp trade hl-status` until the margin shows; the skill keeps no record |
 
 The skill writes a record (`$ONDO_PERPS_HOME`, default `~/.ondo-perps/in-transit.json`) before it
 sends a withdrawal, a deposit from a duty's wallet, or starts `wait-deposit`, so a chat and a teardown
 share it. A rejected send, or a `wait-deposit` that times out with nothing seen, drops its record. A
 deposit record is settled by one credited row within 3% of its amount, a row proving one record only. A
 withdrawal record is settled by Ondo's final status; if Ondo has never heard of its key after 15
-minutes it never left. Records whose rows are still pending count in `inTransitUsd`, and so does
-anything in Ondo's own lists that is not final and has no record (the last resort when a record is
-lost). A record Ondo marks failed, or still open after 2 hours, makes the venue unreadable, with the
-amount and when it left in the reason; an error answer then carries `knownAccount: true`. The skill
-reads no chain: Ondo's own status is its only proof, since it hands back a transaction id only after
-the payout. `holdUntil` is always null: Ondo publishes no date until which cash is held.
+minutes it never left. Anything in Ondo's own lists that is not final and has no record counts too
+(the last resort when a record is lost). A record Ondo marks failed, or still open after 2 hours, makes
+the venue unreadable, with the amount and when it left in the reason; an error answer then carries
+`knownAccount: true`. Money in transit is read before the account, so a transfer landing between the
+two reads is never counted twice.
 
-**Two things in the container stand between this and a working teardown:**
+Every unfinished deposit or withdrawal is one entry in `closeOut.moves` (and precheck's `moves`), with
+an id that stays the same from sent to delivered. `inTransitUsd` is the sum of the moves not yet
+delivered. A settled record stays listed with `deliveredAt` (when the skill first saw it final) for 30
+minutes, then drops out; a deposit Ondo credited before the skill ever saw it pending is listed the
+same way. An `out` move carries `wallet`: the wallet's USDC on Ethereum, read just before
+`/v1/withdraw`. If that read fails, nothing is sent and the same command can be run again. It carries
+no `maxFeeUsd`, since Ondo's fee comes on top and the whole amount lands. An `in` move carries the
+`acp trade` id when one is known (`ready` notes it, `wait-deposit --trade-id` takes it), or `wallet`
+for a duty wallet's own send. `depositTo` is the deposit address `deposit-plan` handed out
+(`~/.ondo-perps/deposit-to.json`). `holdUntil` is always null: Ondo publishes no date until which cash
+is held.
 
-1. `precheck` needs the vault, read-only and pinned to the wallet, as `withdraw` gets it.
-   On virtuals-agent `dev` it is still run with only `PATH` and `HOME`, so it answers
-   unreadable for every wallet, which blocks every duty's delete on a butler that has
-   this skill. The change is in an open pull request, not merged. Do not publish the
-   skill before it is.
-2. Once a duty stops, nothing can save a renewed session (the pinned vault is read-only).
-   After Ondo's session runs out, about a day, `precheck` reads on the trade-only key.
-   Whether that key may read `/v1/account` and the deposit and withdrawal lists is not
-   known; if not, the venue turns unreadable until the owner chooses Delete anyway.
+**A withdrawal is never sent twice.** `withdraw` refuses a new key while another withdrawal card for
+the wallet is still waiting (that one is finished with its own `confirm`, or lapses in 30 minutes), and,
+unless `--another` is given, while a withdrawal this skill recorded or Ondo lists is not final yet. The
+refusal names the earlier key, or the amount, time and Ondo's id. `--another` is only for the owner's
+own ask after hearing this.
+
+**Open question for a working teardown:** once a duty stops, nothing can save a renewed session (the
+pinned vault is read-only). After Ondo's session runs out, about a day, `precheck` reads on the
+trade-only key. Whether that key may read `/v1/account` and the deposit and withdrawal lists is not
+known; if not, the venue turns unreadable until the owner chooses Delete anyway. (virtuals-agent `dev`
+now gives `precheck` the pinned vault, read-only, as `withdraw` gets it.)
 
 `metadata.butler.portfolio` is built: `scripts/portfolio.py`, the
 read-only script behind the Platforms row (`references/account.md`,

@@ -42,6 +42,8 @@ NEVER_SENT_S = 900
 OK_STATES = ("complete", "completed", "confirmed", "credited", "success")
 BAD_STATES = ("failed", "failure", "cancelled", "canceled", "rejected", "expired")
 SETTLED = OK_STATES + BAD_STATES
+DELIVERED_KEEP_S = 1800
+MOVES_MAX = 50
 CASH_ONCE_TITLE = "cash comes out once every position is closed"
 DUST_TITLE = "Ondo balance smaller than Ondo's withdrawal fee"
 
@@ -56,8 +58,10 @@ def _unreadable(reason):
 
 
 def _empty():
-    return {"venue": VENUE, "readable": True, "reason": None, "freeUsd": 0, "inTransitUsd": 0,
-            "positions": [], "orders": []}
+    out = {"venue": VENUE, "readable": True, "reason": None, "freeUsd": 0, "inTransitUsd": 0,
+           "positions": [], "orders": [], "held": [], "moves": []}
+    out["steps"] = steps(out, [], [])
+    return out
 
 
 def _sendable(balance, account):
@@ -80,19 +84,52 @@ def _row_time(row):
     return ondo._fill_time(row.get("time"))
 
 
+def _delivered(address, rec, stamp):
+    at = rec.get("deliveredAt")
+    if isinstance(at, (int, float)):
+        return float(at)
+    at = max(stamp, float(rec.get("at") or 0))
+    try:
+        ondo.transit_update(address, rec["ref"], deliveredAt=at)
+    except ondo.Refused:
+        pass
+    return at
+
+
+def _item(rec, txid=None, delivered=None):
+    item = {"dir": "in" if rec["kind"] == "deposit" else "out", "usd": float(ondo.D(rec["usd"])),
+            "at": float(rec.get("at") or 0), "ref": str(rec["ref"])}
+    if rec.get("txid") or txid:
+        item["txHash"] = str(rec.get("txid") or txid)
+    if rec.get("tradeId"):
+        item["tradeId"] = str(rec["tradeId"])
+    if isinstance(rec.get("wallet"), dict):
+        item["wallet"] = dict(rec["wallet"])
+    if delivered is not None:
+        item["deliveredAt"] = delivered
+    return item
+
+
+def _row_ref(kind, row):
+    return "ondo-" + str(row.get("withdrawal_id") or row.get("txid") or f"{row.get('time')}-{row.get('size')}")
+
+
 def in_transit(address, fetch, now=None):
-    """Dollars sent to or from Ondo that have not landed yet. Each deposit or withdrawal this skill sent is
-    a record, settled by Ondo's own final status (a deposit by a credited row of about its amount, one row
-    proving one record; a withdrawal by its id, from the list or from Ondo's status for the key it was sent
-    under). Anything Ondo lists that is not final and has no record counts too. A record Ondo marks failed,
-    or still open past TRANSIT_LIMIT_S, is unreadable: the money is somewhere nobody has confirmed."""
+    """Money sent to or from Ondo that has not landed yet, as `{"usd", "items"}`. Each deposit or withdrawal this
+    skill sent is a record, settled by Ondo's own final status (a deposit by a credited row of about its amount,
+    one row proving one record; a withdrawal by its id, from the list or from Ondo's status for the key it was
+    sent under). A settled record stays listed as delivered for DELIVERED_KEEP_S. Anything Ondo lists that is not
+    final and has no record counts too, and a deposit Ondo credited lately with no record is listed delivered. A
+    record Ondo marks failed, or still open past TRANSIT_LIMIT_S, is unreadable: the money is somewhere nobody
+    has confirmed."""
     deposits = fetch("/v1/wallet/deposits") or []
     withdrawals = fetch("/v1/wallet/withdrawals") or []
     stamp = (now or time.time)()
     used_deposits, used_withdrawals = set(), set()
-    moving = Decimal(0)
+    moving, items = Decimal(0), []
     for rec in sorted(ondo.transit_records(address), key=lambda r: float(r.get("at") or 0)):
         usd, sent = ondo.D(rec["usd"]), float(rec.get("at") or 0)
+        txid = None
         if rec["kind"] == "deposit":
             low, high = usd * ondo.WAIT_MATCH[0], usd * ondo.WAIT_MATCH[1]
             hit = next((i for i, d in enumerate(deposits) if i not in used_deposits
@@ -101,16 +138,19 @@ def in_transit(address, fetch, now=None):
             state = None if hit is None else ondo.transfer_status(deposits[hit].get("status"))
             if hit is not None:
                 used_deposits.add(hit)
+                txid = deposits[hit].get("txid")
         else:
             hit = next((i for i, w in enumerate(withdrawals) if rec.get("id") and str(w.get("withdrawal_id")) == str(rec["id"])), None)
             state, found = (None, False)
             if hit is not None:
                 used_withdrawals.add(hit)
                 state, found = ondo.transfer_status(withdrawals[hit].get("status")), True
+                txid = withdrawals[hit].get("txid")
             else:
                 try:
                     got = fetch("/v1/get_withdrawal_status", {"customer_withdrawal_id": rec["ref"]}) or {}
                     state, found = ondo.transfer_status(got.get("withdrawal_status")), True
+                    txid = got.get("txid")
                     row = next((i for i, w in enumerate(withdrawals)
                                 if got.get("withdrawal_id") and str(w.get("withdrawal_id")) == str(got["withdrawal_id"])), None)
                     if row is not None:
@@ -119,16 +159,89 @@ def in_transit(address, fetch, now=None):
                     if "not_found" in str(e) and stamp - sent > NEVER_SENT_S:
                         continue
         if state in OK_STATES:
+            done = _delivered(address, rec, stamp)
+            if stamp - done < DELIVERED_KEEP_S:
+                items.append(_item(rec, txid, done))
             continue
         if state in BAD_STATES:
             raise _lost(rec, f"is marked {state} by Ondo")
         if stamp - sent > TRANSIT_LIMIT_S:
             raise _lost(rec, "has not landed after 2 hours")
         moving += usd
-    for rows, used in ((deposits, used_deposits), (withdrawals, used_withdrawals)):
-        moving += sum((abs(ondo.D(r.get("size") or 0)) for i, r in enumerate(rows)
-                       if i not in used and ondo.transfer_status(r.get("status")) not in SETTLED), Decimal(0))
-    return moving
+        items.append(_item(rec, txid))
+    for kind, rows, used in (("deposit", deposits, used_deposits), ("withdrawal", withdrawals, used_withdrawals)):
+        for i, r in enumerate(rows):
+            if i in used:
+                continue
+            state, at, usd = ondo.transfer_status(r.get("status")), _row_time(r), abs(ondo.D(r.get("size") or 0))
+            row = {"kind": kind, "usd": usd, "ref": _row_ref(kind, r), "at": at if at is not None else stamp,
+                   "txid": r.get("txid")}
+            if state not in SETTLED:
+                moving += usd
+                items.append(_item(row))
+            elif kind == "deposit" and state in OK_STATES and at is not None and 0 <= stamp - at < DELIVERED_KEEP_S:
+                items.append(_item(row, delivered=at))
+    return {"usd": moving, "items": sorted(items, key=lambda i: i["at"])}
+
+
+MOVE_ID = re.compile(r"[^A-Za-z0-9:_.-]")
+
+
+def _move_id(*parts):
+    return MOVE_ID.sub("-", ":".join(str(p) for p in parts))[:80]
+
+
+def moves_of(items):
+    out = []
+    for i in items:
+        move = {"id": _move_id("dep" if i["dir"] == "in" else "wd", i["ref"]), "dir": i["dir"],
+                "usd": round(max(i["usd"], 0.0), 2), "startedAt": portfolio._iso(i["at"])}
+        if i.get("deliveredAt") is not None:
+            move["deliveredAt"] = portfolio._iso(max(i["deliveredAt"], i["at"]))
+        wallet = i.get("wallet")
+        if wallet and isinstance(wallet.get("balance"), (int, float)) and isinstance(wallet.get("at"), (int, float)):
+            move["wallet"] = {"chainId": 1, "token": ondo.USDC_ETHEREUM, "balance": max(float(wallet["balance"]), 0.0),
+                              "at": portfolio._iso(wallet["at"])}
+        if i.get("tradeId"):
+            move["tradeId"] = str(i["tradeId"])[:120]
+        if isinstance(i.get("txHash"), str) and 0 < len(i["txHash"]) <= 120:
+            move["txHash"] = i["txHash"]
+        out.append(move)
+    return out[-MOVES_MAX:]
+
+
+STEP_LABELS = {"cancel_orders": "Cancel open orders", "close_positions": "Close positions",
+               "withdraw": "Withdraw USDC to this wallet on Ethereum"}
+
+
+def steps(view, items, reasons):
+    orders, positions = view["orders"], view["positions"]
+    rows = []
+
+    def add(key, state, **extra):
+        rows.append({"key": key, "label": STEP_LABELS[key], "state": state, **extra})
+
+    add("cancel_orders", "current" if orders else "skipped", count=len(orders))
+    if positions:
+        extra = {"count": len(positions)}
+        if reasons:
+            extra["reason"] = reasons[0]
+        add("close_positions", "pending" if orders else "current", **extra)
+    else:
+        add("close_positions", "skipped", count=0)
+    cash = view["freeUsd"]
+    leaving = [i for i in items if i["dir"] == "out" and i.get("deliveredAt") is None]
+    arriving = sum(i["usd"] for i in items if i["dir"] == "in" and i.get("deliveredAt") is None)
+    if leaving:
+        add("withdraw", "current", usd=round(sum(i["usd"] for i in leaving) + cash, 2),
+            since=portfolio._iso(min(i["at"] for i in leaving)))
+    elif cash > 0 or arriving > 0:
+        add("withdraw", "pending" if orders or positions or arriving > 0 else "current", usd=round(cash + arriving, 2))
+    elif any(h["key"] == "dust" for h in view["held"]):
+        add("withdraw", "skipped", usd=0, reason="below_minimum")
+    else:
+        add("withdraw", "skipped", usd=0)
+    return rows
 
 
 def _levels(book, market):
@@ -181,41 +294,69 @@ def position_rows(positions, book):
             closable, reason = False, "close_failed"
         else:
             closable, reason = close_verdict(side, size, fair, close, whole)
-        rows.append({"key": market, "title": f"{market} {side} {ondo._text(qty)}", "valueUsd": _usd(p.get("usedMargin")),
+        worth = ondo.D(p.get("usedMargin") or 0) + ondo.D(p.get("unrealizedPnl") or 0)
+        rows.append({"key": market, "title": f"{market} {side} {ondo._text(qty)}", "valueUsd": _usd(worth),
                      "size": -size if side == "short" else size, "fairPrice": fair, "fairSource": source, "closePrice": close,
                      "entryPrice": portfolio._num(p.get("averageEntryPrice"), 0), "expiresAt": None,
                      "closable": closable, "reason": reason, "side": side, "raw": p})
     return rows
 
 
+def _entry(balance, account, rows):
+    """What the account is worth, split so it adds up to Ondo's equity (`marginBalance`): each position is its
+    margin plus its unrealised profit or loss (never below 0), and `freeUsd` is the rest, resting orders' margin
+    included. Ondo's withdrawal fee comes on top of a withdrawal, so it is not taken off. An account with no
+    position and no more than the fee is held as dust."""
+    equity = max(ondo.D(balance.get("marginBalance") or 0), Decimal(0))
+    values = [ondo.D(str(r["valueUsd"])) for r in rows]
+    total = sum(values, Decimal(0))
+    if total > equity:
+        values = [ondo._floor(v * equity / total, CENT) for v in values] if total > 0 else values
+        total = sum(values, Decimal(0))
+    free = max(equity - total, Decimal(0)).quantize(CENT)
+    held = []
+    fee = ondo.D(account.get("withdrawalFeeUSD") or 0)
+    if not rows and CENT <= free <= fee:
+        held.append({"key": "dust", "title": DUST_TITLE, "valueUsd": float(free)})
+        free = Decimal(0)
+    return float(free), [float(v) for v in values], held
+
+
 def close_out(address, fetch=None, book=None, now=None):
     """The one reading `portfolio` and `precheck` both print. None when this butler holds no Ondo account for
-    the wallet; raises portfolio.Failure when Ondo cannot be read. `freeUsd` is the account's own cash that a
-    withdrawal can move, less Ondo's fee; money still moving is `inTransitUsd`."""
+    the wallet; raises portfolio.Failure when Ondo cannot be read. Money in transit is read first, so a transfer
+    that lands between the reads is never counted twice. `freeUsd` plus the positions' `valueUsd` is the
+    account's equity; money still moving is `moves`, and `inTransitUsd` is what of it has not landed."""
     fetch = fetch or portfolio.session_fetch(address)
     if fetch is None:
         if ondo.transit_records(address):
             raise portfolio.Failure("NO_CREDENTIAL", "money was sent to or from Ondo for this wallet, but this "
                                                       "butler holds no sign-in for it")
         return None
+    moving = in_transit(address, fetch, now)
     balance = portfolio.get_balances(fetch)
     positions = [p for p in portfolio.get_positions(fetch)
                  if p.get("direction") in ("long", "short") and ondo.D(p.get("netQuantity") or 0) != 0]
     orders = portfolio.get_open_orders(fetch)
     account = fetch("/v1/account") or {}
-    moving = in_transit(address, fetch, now)
     if len(positions) > ROWS_MAX or len(orders) > ROWS_MAX:
         raise portfolio.Failure("UNEXPECTED", "too many positions or orders to list")
-    sendable, free = _sendable(balance, account)
     rows = position_rows(positions, book or ondo._book)
-    held = []
-    if sendable <= 0 and free >= CENT:
-        held.append({"key": "dust", "title": DUST_TITLE, "valueUsd": _usd(free)})
-    return {"freeUsd": float(sendable), "inTransitUsd": _usd(moving),
+    free, values, held = _entry(balance, account, rows)
+    for row, value in zip(rows, values):
+        row["valueUsd"] = value
+    moves = moves_of(moving["items"])
+    view = {"freeUsd": free,
+            "inTransitUsd": round(sum(m["usd"] for m in moves if "deliveredAt" not in m), 2),
             "positions": [{k: v for k, v in r.items() if k not in ("reason", "side", "raw")} for r in rows],
             "orders": [{"key": str(o["orderId"]), "title": ondo._order_line(o), "reservedUsd": None} for o in orders],
-            "held": held, "holdUntil": None,
-            "_balance": balance, "_positions": positions, "_orders": orders}
+            "held": held, "holdUntil": None, "moves": moves}
+    sent_to = ondo.deposit_to(address)
+    if sent_to:
+        view["depositTo"] = sent_to
+    view["steps"] = steps(view, moving["items"], [r["reason"] for r in rows if not r["closable"] and r["reason"]])
+    view.update({"_balance": balance, "_positions": positions, "_orders": orders})
+    return view
 
 
 def public(view):
@@ -232,9 +373,12 @@ def precheck(address, fetch=None, book=None, now=None):
     out = {"venue": VENUE, "readable": True, "reason": None, "freeUsd": view["freeUsd"],
            "inTransitUsd": view["inTransitUsd"], "orders": view["orders"],
            "positions": [{"key": p["key"], "title": p["title"], "valueUsd": p["valueUsd"],
-                          "closable": p["closable"]} for p in view["positions"]]}
+                          "closable": p["closable"]} for p in view["positions"]],
+           "steps": view["steps"], "moves": view["moves"]}
     if view["held"]:
         out["held"] = view["held"]
+    if view.get("depositTo"):
+        out["depositTo"] = view["depositTo"]
     return out
 
 

@@ -66,7 +66,8 @@ bridge has delivered). `availableUsd` rises once it is `confirmed`. Until then i
 failed.
 
 Never start the wait before the card is `confirmed`: until the owner approves, nothing is on
-its way. Once it is, run `wait-deposit --amount <amountUsd>` with the card's amount. It starts a
+its way. Once it is, run `wait-deposit --amount <amountUsd>` with the card's amount (and
+`--trade-id <id>` when `acp trade` answered a `tradeId`). It starts a
 waiter in the background that reads `deposits` every 15 seconds and exits once Ondo credits
 this deposit, it fails, or 15 minutes pass, and answers at once with the waiter's `pid`, its
 `log` and `next`. Call `follow_up` as `next` says (that `pid`, and `at` as the latest) with a
@@ -113,6 +114,8 @@ the helper says which is waiting:
   On a small amount the fee is most of the cost: $1 out with a $1 fee takes $2 from the
   balance. Say the total when the fee is a large share.
 - `status` is `pending` until Ondo sends it, then `complete`; `withdrawals` shows each one.
+- A new withdrawal is refused while an earlier card waits, or an earlier withdrawal has not
+  landed. Say what the refusal names; `--another` only when, told that, they ask again.
   A `failed` or `cancelled` one moved nothing. The first `withdrawals` read that sees one
   finish refreshes the owner's Platforms row; nothing else needs doing for it.
 - Ondo pays USDC out only on Ethereum here: never on Base, not on Solana (Ondo has USDC

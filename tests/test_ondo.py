@@ -260,6 +260,8 @@ class OndoTest(unittest.TestCase):
         self.ondo._vault = self.vault
         self.butler = dev.FakeButler(self.ondo, OWNER_KEY)
         self.ondo._butler = self.butler
+        self.chain_reads = []
+        self.ondo.wallet_usdc = lambda address: self.chain_reads.append(address) or self.ondo.Decimal("5")
 
     def open_account(self):
         self.butler.approve(self.ondo.login(OWNER, True))
@@ -710,6 +712,29 @@ class ForDutiesTest(OndoTest):
         self.assertEqual((self.butler.trades, len(self.butler.sends)), ([], 1))
         self.assertEqual(self.butler.sends[0][self.butler.sends[0].index("--amount") + 1], "25")
 
+    def test_a_duty_wallet_s_own_send_records_its_balance_before_the_send_and_the_deposit_address(self):
+        self.broke()
+        self.duty_wallet(eth="30.123456")
+        self.ready(deposit="25")
+        rec = self.ondo.transit_records(OWNER)[0]
+        self.assertEqual((rec["kind"], rec["wallet"]["balance"]), ("deposit", 30.123456))
+        self.assertLessEqual(rec["wallet"]["at"], rec["at"])
+        self.assertEqual(self.ondo.deposit_to(OWNER), [{"chainId": 1, "address": self.fake.deposit_addresses[0]["address"]}])
+
+    def test_an_acp_deposit_notes_the_trade_id_it_answered(self):
+        self.broke()
+        self.butler.trade_answer = lambda argv: {"status": "executed", "executed": True, "tradeId": "trade-9"}
+        self.assertEqual(self.ready(deposit="30")["status"], "depositing")
+        self.assertEqual([(r["kind"], r.get("tradeId")) for r in self.ondo.transit_records(OWNER)],
+                         [("deposit", "trade-9")])
+
+    def test_a_chat_wait_carries_the_trade_id_when_given(self):
+        real = self.ondo.subprocess.Popen
+        self.ondo.subprocess.Popen = lambda *a, **k: types.SimpleNamespace(pid=4242)
+        self.addCleanup(lambda: setattr(self.ondo.subprocess, "Popen", real))
+        self.run_cli("wait-deposit", "--amount", "20", "--trade-id", "t-1")
+        self.assertEqual([(r["source"], r.get("tradeId")) for r in self.ondo.transit_records(OWNER)], [("wait", "t-1")])
+
     def test_a_duty_wallet_with_nothing_yet_waits_and_never_resends(self):
         self.broke()
         self.duty_wallet()
@@ -862,12 +887,13 @@ class ForDutiesTest(OndoTest):
         body = self.fake.posts("/v1/perps/orders")[0][2]
         self.assertEqual(body["takeProfit"], {"triggerPrice": "94.9"})  # 5% under the 99.90 bid
         self.fake.balance["availableMargin"] = "5"
-        self.assertIn("Nothing was sent", self.refused(self.ondo.main, ["open", "--market", "NVDA", "--side", "long",
-                                                                         "--margin", "20", "--leverage", "2", "--key", "d1:open:2"]))
+        self.ondo.main(["open", "--market", "NVDA", "--side", "long", "--margin", "20", "--leverage", "2",
+                        "--key", "d1:open:2"])
+        self.assertEqual(len(self.fake.posts("/v1/perps/orders")), 2)
         self.assertIn("give one way", self.refused(self.ondo.main, ["open", "--market", "NVDA", "--side", "long", "--size", "1",
                                                                      "--worst-price", "100.5", "--leverage", "2",
                                                                      "--stop-loss-pct", "3", "--key", "d1:open:3"]))
-        self.assertEqual(len(self.fake.posts("/v1/perps/orders")), 1)
+        self.assertEqual(len(self.fake.posts("/v1/perps/orders")), 2)
 
 
 BEVO_PY = (pathlib.Path(os.environ.get("VIRTUALS_AGENT") or pathlib.Path.home() / "virtuals" / "virtuals-agent")
@@ -1256,13 +1282,23 @@ class QuoteTest(OndoTest):
         self.fake.positions[0]["liquidationPrice"] = "80"
         self.assertNotIn("liquidationNote", self.ondo.account(OWNER)["positions"][0])
 
-    def test_too_little_margin_and_an_opposite_position_are_reasons(self):
+    def test_too_little_margin_is_a_warning_and_an_opposite_position_a_reason(self):
         self.signed_in()
         self.fake.balance["availableMargin"] = "20"
+        q = self.quote()
+        self.assertTrue(q["tradeable"], q["reasons"])
+        self.assertIn("only $20.00 is available: Ondo decides", " ".join(q["warnings"]))
         self.fake.positions = [{"market": "NVDA-USD.P", "direction": "short", "netQuantity": "-3"}]
         reasons = " ".join(self.quote()["reasons"])
-        self.assertIn("only $20.00 is available", reasons)
+        self.assertNotIn("is available", reasons)
         self.assertIn("open short", reasons)
+
+    def test_a_stop_past_the_estimated_liquidation_is_a_warning_not_a_refusal(self):
+        self.signed_in()
+        self.fake.balance.update(marginBalance="100", availableMargin="100")
+        q = self.quote(margin="90", leverage="10", stop_loss="80")
+        self.assertTrue(q["tradeable"], q["reasons"])
+        self.assertIn("a stop loss at 80 is past the estimated liquidation price", " ".join(q["warnings"]))
 
     def test_leverage_past_the_market_cap_and_a_stop_on_the_wrong_side_are_refused(self):
         self.signed_in()
@@ -1873,7 +1909,7 @@ class MoneyTest(OndoTest):
         self.assertEqual((done["done"], done["status"]), (True, "pending"))
         self.assertEqual(len(self.fake.posts("/v1/withdraw")), 1)
         self.assertEqual(self.fake.signer, OWNER)
-        again = self.run_cli("withdraw", "--amount", "20", "--key", "k:withdraw2")
+        again = self.run_cli("withdraw", "--amount", "20", "--key", "k:withdraw2", "--another")
         with open(again["readingFile"]) as f:
             self.assertNotIn("First withdrawal", json.load(f))
 
@@ -1930,7 +1966,9 @@ class MoneyTest(OndoTest):
         for argv in ((), ("--amount", "5", "--all")):
             self.assertIn("exactly one", self.refused(self.run_cli, "withdraw", *argv, "--key", "k:withdraw4"))
         self.fake.balance["withdrawableMargin"] = "9.825888"
-        self.assertIn("8.825888", json.dumps(self.run_cli("withdraw", "--all", "--key", "k:withdraw5")))
+        self.assertIn("--key k:withdraw)", self.refused(self.run_cli, "withdraw", "--all", "--key", "k:withdraw5"))
+        os.remove(os.path.join(self.tmp.name, "pending-k_withdraw.json"))
+        self.assertIn("8.825888", json.dumps(self.run_cli("withdraw", "--all", "--key", "k:withdraw5", "--another")))
 
     def test_the_same_key_never_withdraws_twice(self):
         self.signed_in()
@@ -1938,6 +1976,85 @@ class MoneyTest(OndoTest):
         self.ondo.withdraw(OWNER, "50", None, "k:withdraw")
         self.assertTrue(self.ondo.withdraw(OWNER, "50", None, "k:withdraw")["replayed"])
         self.assertEqual(len(self.fake.posts("/v1/withdraw")), 1)
+
+    def test_a_card_waiting_under_another_key_blocks_a_new_withdrawal_even_with_another(self):
+        self.signed_in()
+        self.in_book()
+        self.run_cli("withdraw", "--amount", "30", "--key", "k:first")
+        for extra in ((), ("--another",)):
+            said = self.refused(self.run_cli, "withdraw", "--amount", "20", "--key", "k:second", *extra)
+            self.assertIn("a withdrawal of 30 USDC already waits for its card (--key k:first)", said)
+        self.assertTrue(self.run_cli("withdraw", "--amount", "30", "--key", "k:first")["needsApproval"])
+
+    def test_a_withdrawal_on_its_way_blocks_a_new_key_until_ondo_says_it_landed_unless_another(self):
+        self.signed_in()
+        self.in_book()
+        self.ondo.withdraw(OWNER, "30", None, "k:first")
+        said = self.refused(self.run_cli, "withdraw", "--amount", "20", "--key", "k:second")
+        self.assertIn("already left Ondo and has not landed yet: $30.00 at", said)
+        self.assertIn("(Ondo withdrawal w1)", said)
+        self.assertIn("with --another", said)
+        self.assertTrue(self.run_cli("withdraw", "--amount", "20", "--key", "k:second", "--another")["needsApproval"])
+        os.remove(os.path.join(self.tmp.name, "pending-k_second.json"))
+        self.fake.withdrawal_rows = [{"withdrawal_id": "w1", "size": "30", "status": "WITHDRAWAL_SUCCESS"}]
+        self.assertTrue(self.run_cli("withdraw", "--amount", "20", "--key", "k:third")["needsApproval"])
+
+    def test_a_pending_withdrawal_ondo_lists_without_a_record_blocks_too(self):
+        self.signed_in()
+        self.in_book()
+        self.fake.withdrawal_rows = [{"withdrawal_id": "w7", "size": "12", "status": "WITHDRAWAL_PENDING",
+                                      "time": int(time.time() * 1000)}]
+        self.assertIn("$12.00 at", self.refused(self.run_cli, "withdraw", "--amount", "20", "--key", "k:second"))
+        self.fake.withdrawal_rows[0]["time"] = int((time.time() - 2 * 86400) * 1000)
+        self.assertTrue(self.run_cli("withdraw", "--amount", "20", "--key", "k:second")["needsApproval"])
+
+    def test_the_wallet_balance_on_ethereum_is_read_before_the_send_and_a_failed_read_sends_nothing(self):
+        self.signed_in()
+        self.in_book()
+        before = time.time()
+        self.ondo.withdraw(OWNER, "30", None, "k:first")
+        rec = self.ondo.transit_records(OWNER)[0]
+        self.assertEqual((self.chain_reads, rec["wallet"]["balance"]), ([OWNER], 5.0))
+        self.assertTrue(before <= rec["wallet"]["at"] <= rec["at"])
+
+        def down(address):
+            raise self.ondo.Refused("the wallet's USDC on Ethereum could not be read before the withdrawal (x), so "
+                                    "nothing was withdrawn; run the same command again")
+        self.ondo.wallet_usdc = down
+        self.assertIn("nothing was withdrawn", self.refused(self.ondo.withdraw, OWNER, "10", None, "k:second"))
+        self.assertEqual(len(self.fake.posts("/v1/withdraw")), 1)
+        self.assertEqual([r["ref"] for r in self.ondo.transit_records(OWNER)], [rec["ref"]])
+
+    def test_the_ethereum_read_tries_each_endpoint_and_refuses_when_none_answers(self):
+        mod = load()
+        tried = []
+
+        class Answer:
+            def __init__(self, body):
+                self.body = body
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                return False
+
+            def read(self):
+                return self.body
+
+        def urlopen(req, timeout=None):
+            tried.append(req.full_url)
+            if len(tried) == 1:
+                raise OSError("down")
+            return Answer(json.dumps({"result": hex(12_345_678)}).encode())
+        mod.urllib.request.urlopen, real = urlopen, mod.urllib.request.urlopen
+        self.addCleanup(lambda: setattr(mod.urllib.request, "urlopen", real))
+        self.assertEqual(mod.wallet_usdc(OWNER), mod.Decimal("12.345678"))
+        self.assertEqual(tried, list(mod.ETHEREUM_RPCS[:2]))
+        mod.urllib.request.urlopen = lambda req, timeout=None: (_ for _ in ()).throw(OSError("down"))
+        with self.assertRaises(mod.Refused) as e:
+            mod.wallet_usdc(OWNER)
+        self.assertIn("nothing was withdrawn", str(e.exception))
 
     def test_more_than_is_withdrawable_or_a_message_naming_another_address_sends_nothing(self):
         self.signed_in()
