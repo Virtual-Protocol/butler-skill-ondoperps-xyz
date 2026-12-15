@@ -291,6 +291,7 @@ not, so the helper refuses it.
 | An IOC order's answer already carries its fill | the helper re-reads once when it is still `pending` or `open` |
 | `acp trade --chain-in 1 --chain-out 8453` brings the USDC home | the trading service lists its chains at runtime; only the opposite direction has run |
 | Whether a new withdrawal address has a cooldown | none seen: the Ethereum withdrawal went out at once |
+| `GET /v1/perps/fills` dates a position (`openedAt`) | from the OpenAPI spec only: `time` an ISO string, newest first, `side` buy or sell; a wrong guess leaves `openedAt` null |
 | `clientOrderId` lookups (`client:<id>`) find filled and cancelled orders, not just open ones | the idempotency of `open` and `close` rests on it |
 | The 1 request/second limit applies per account, and public reads share it | the helper paces every request at 1.1 s |
 | Ondo's session token and the trade-only key fit the vault item (4096 bytes for the whole value) | never seen; a larger one makes the sign-in fail on the vault's refusal |

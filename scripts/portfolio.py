@@ -17,6 +17,7 @@ import os
 import re
 import sys
 import time
+import urllib.parse
 
 # A `__pycache__` beside the scripts would read as a changed install, which the sync refuses to run.
 sys.dont_write_bytecode = True
@@ -27,6 +28,8 @@ import ondo  # noqa: E402
 LIMIT = 50
 BOUND = 1e15
 TIMEOUT = 6
+OPENED_LOOKUPS = 5
+OPENED_BUDGET_S = 8
 
 
 class Failure(Exception):
@@ -74,7 +77,7 @@ def _order_type(o):
     return "limit" if str(o.get("type") or "").lower() == "limit" else "other"
 
 
-def _position(p, value):
+def _position(p, value, opened=None):
     details = [(label, p.get(field)) for label, field in (
         ("Position size (USD)", "notionalValue"), ("Leverage", "leverage"), ("Margin (USD)", "usedMargin"),
         ("Liquidation price", "liquidationPrice"),
@@ -82,7 +85,7 @@ def _position(p, value):
     return {"id": str(p["market"])[:120], "market": str(p["market"])[:120], "outcome": None,
             "side": str(p.get("direction"))[:20], "size": abs(_num(p.get("netQuantity")) or 0), "unit": _unit(p["market"]),
             "entryPrice": _num(p.get("averageEntryPrice"), 0), "markPrice": _num(p.get("markPrice"), 0),
-            "valueUsd": value, "pnlUsd": _num(p.get("unrealizedPnl")),
+            "valueUsd": value, "pnlUsd": _num(p.get("unrealizedPnl")), "openedAt": opened,
             "details": [{"label": label, "value": str(value)[:120]} for label, value in details
                         if value not in (None, "", "0")]}
 
@@ -111,20 +114,21 @@ def _summary(balance, cash):
             _line("available", "Available", max(round(cash, 2) - round(maintenance, 2), 0), "card")]
 
 
-def to_portfolio(wallet, balance, positions, orders, as_of=None, account=None):
+def to_portfolio(wallet, balance, positions, orders, as_of=None, account=None, opened=None):
     import venue
     held = [p for p in positions or [] if p.get("direction") in ("long", "short") and _num(p.get("netQuantity"))]
     shown = held[:LIMIT]
     worth = [{"valueUsd": venue.position_worth(p)} for p in shown]
     out = {"wallet": wallet, "asOf": as_of or _iso(time.time()), "currency": "USD",
            "valueUsd": max(_num(balance.get("marginBalance")) or 0, 0),
-           "availableUsd": _num(balance.get("availableMargin"))}
+           "availableUsd": _num(balance.get("availableMargin")), "chain": ondo.DEPOSIT_NETWORK}
     if balance.get("marginBalance") is None:
         values = [w["valueUsd"] for w in worth]
     else:
         free, values, dust = venue._entry(balance, account or {}, worth)
         out["summary"] = _summary(balance, free + sum(d["valueUsd"] for d in dust))
-    out["positions"] = [_position(p, v) for p, v in zip(shown, values)]
+    opened = opened or {}
+    out["positions"] = [_position(p, v, opened.get(p["market"])) for p, v in zip(shown, values)]
     out["orders"] = [_order(o) for o in (orders or [])[:LIMIT]]
     return out
 
@@ -141,6 +145,40 @@ def get_open_orders(fetch):
     # A stop attached to a position waits as an `untriggered` order, apart from the resting ones.
     return [*(fetch("/v1/perps/orders?status=open&limit=100") or []),
             *(fetch("/v1/perps/orders?status=untriggered&limit=100") or [])]
+
+
+def opened_from_fills(fills, net):
+    try:
+        held = ondo.D(net)
+    except Exception:
+        return None
+    if not held:
+        return None
+    for fill in fills or []:
+        try:
+            size = ondo.D(fill["size"])
+        except Exception:
+            return None
+        before = held - (size if str(fill.get("side")).lower() == "buy" else -size)
+        if not before or (before > 0) != (held > 0):
+            return _iso(fill.get("time"))
+        held = before
+    return None
+
+
+def get_opened(fetch, positions, clock=time.monotonic):
+    opened, start = {}, clock()
+    for p in positions[:OPENED_LOOKUPS]:
+        if clock() - start > OPENED_BUDGET_S:
+            break
+        try:
+            fills = fetch(f"/v1/perps/fills?market={urllib.parse.quote(str(p['market']), safe='')}&limit=100")
+        except Failure:
+            continue
+        at = opened_from_fills([f for f in fills or [] if f.get("market") == p["market"]], p.get("netQuantity"))
+        if at:
+            opened[p["market"]] = at
+    return opened
 
 
 def _failure(err):
@@ -189,7 +227,8 @@ def read(address, what=None, fetch=None, book=None):
         view = venue.close_out(address, fetch, book)
         if view is None:
             return {"ok": True, "status": "not_used"}
-        data = to_portfolio(address, view["_balance"], view["_positions"], view["_orders"], account=view["_account"])
+        data = to_portfolio(address, view["_balance"], view["_positions"], view["_orders"], account=view["_account"],
+                            opened=get_opened(view["_fetch"], view["_positions"]))
         return {"ok": True, "status": "done", "data": data, "closeOut": venue.public(view)}
     fetch = fetch or session_fetch(address)
     if fetch is None:

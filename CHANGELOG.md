@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.4.1
+
+- **A position says when it opened.** The full `portfolio.py` read adds each position's `openedAt`
+  (VP-4140, so the Platforms futures card can say "Opened Dec 11"). Ondo's position has no open
+  time, so it comes from `GET /v1/perps/fills?market=<m>&limit=100`: walking back from the newest
+  fill, the fill before which the position was flat or on the other side opened it. At most 5
+  positions are looked up, within 8 s; a failed read, or an opening fill older than the last 100,
+  leaves `openedAt` null and never fails the read. `positions` alone does not look it up.
+- **The portfolio names its chain.** `chain` is `ondo.DEPOSIT_NETWORK` (`ethereum`): Ondo trades
+  off-chain, and this skill only moves money in and out on Ethereum.
+
 ## 0.4.0
 
 - **Teardown under an idempotency key.** `venue.py withdraw` takes `--idempotency-key <key>`

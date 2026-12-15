@@ -366,7 +366,8 @@ def close_out(address, fetch=None, book=None, now=None):
     if sent_to:
         view["depositTo"] = sent_to
     view["steps"] = steps(view, moving["items"], [r["reason"] for r in rows if not r["closable"] and r["reason"]])
-    view.update({"_balance": balance, "_positions": positions, "_orders": orders, "_account": account})
+    view.update({"_balance": balance, "_positions": positions, "_orders": orders, "_account": account,
+                 "_fetch": fetch})
     return view
 
 

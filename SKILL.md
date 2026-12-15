@@ -1,7 +1,7 @@
 ---
 name: ondoperps-xyz
 description: Leveraged perps on Ondo Perps, only when the owner names Ondo (or a pre-IPO perp only Ondo has, e.g. OpenAI, Anthropic) - browse, trade, fund, withdraw. No venue named is acp trade, not this.
-version: 0.4.0
+version: 0.4.1
 metadata: {"butler":{"moneyMoving":true,"keywords":["ondo","ondo perps","ondoperps","ondo perpetuals","ondo markets","trade on ondo","long on ondo","short on ondo","pre-ipo perp","openai perp","anthropic perp","my ondo position","close my ondo","ondo balance","ondo account","deposit to ondo","withdraw from ondo","ondo stop loss","ondo take profit","ondo limit order","cancel my ondo order","ondo points","ondo rewards","ondo delta neutral","ondo duty"],"requires":{"bins":["python3","cat","bevo-read","bevo-wallet","node","acp"]},"venue":{"id":"ondo-perps","precheck":["python3","scripts/venue.py","precheck"],"withdraw":["python3","scripts/venue.py","withdraw"]},"portfolio":{"script":"scripts/portfolio.py","site":"https://ondoperps.xyz","name":"Ondo Perps","chains":["evm"],"icon":"assets/icon.svg"},"templates":["ondo-trade","ondo-delta-neutral","ondo-coin-hedge"]}}
 ---
 
