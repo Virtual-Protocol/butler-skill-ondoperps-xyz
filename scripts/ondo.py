@@ -2604,9 +2604,8 @@ READY_RETRY_S = 600
 
 
 def copy_duty():
-    """A copy duty's run: the runtime gives it its pinned skills (`BEVO_COPY_SKILLS`; an older runtime
-    `BEVO_COPY_SKILL`)."""
-    return bool(os.environ.get("BEVO_COPY_SKILLS") or os.environ.get("BEVO_COPY_SKILL"))
+    """A copy duty's run: the runtime gives it its pinned skills in `BEVO_COPY_SKILLS`."""
+    return bool(os.environ.get("BEVO_COPY_SKILLS"))
 
 
 def leader_duty():

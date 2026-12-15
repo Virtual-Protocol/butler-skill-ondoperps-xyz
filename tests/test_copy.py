@@ -25,7 +25,7 @@ COPIER = rig.dev.address_of(COPY_KEY)
 LEADER_KEY = 0x1EAD
 LEADER = rig.dev.address_of(LEADER_KEY)
 PATCHED = test_venue.PATCHED + ("COPYING", "READY_FILE")
-ENV = ("BEVO_SESSION_ID", "BEVO_SERVICE_ID", "BEVO_COPY_SKILL", "BEVO_COPY_SKILLS", "BEVO_VERIFY", "BEVO_VERIFY_WALLET",
+ENV = ("BEVO_SESSION_ID", "BEVO_SERVICE_ID", "BEVO_COPY_SKILLS", "BEVO_VERIFY", "BEVO_VERIFY_WALLET",
        "BEVO_VERIFY_CREDENTIAL", "BEVO_VERIFY_PENDING", "BEVO_VERIFY_SIGNATURE", "BEVO_DUTY_VERSION",
        "BEVO_SIGNER_ADDRESS", "PATH")
 NOW_ISO = lambda ago=0: time.strftime("%Y-%m-%dT%H:%M:%S.000000Z", time.gmtime(time.time() - ago))  # noqa: E731
@@ -91,7 +91,7 @@ class CopyTest(unittest.TestCase):
         os.environ["BEVO_SESSION_ID"] = f"agent:main:bevo:duty:{service}"
         os.environ["BEVO_SERVICE_ID"] = service
         if copy:
-            # As today's runtime gives a copy duty its pinned skills: the list, not BEVO_COPY_SKILL.
+            # As the runtime gives a copy duty its pinned skills.
             os.environ["BEVO_COPY_SKILLS"] = json.dumps([{"name": "ondoperps-xyz"}])
         ondo.IN_DUTY = True
 
@@ -155,9 +155,6 @@ class LeaderTest(CopyTest):
         self.in_duty(copy=True)
         self.assertIsNone(ondo.leader_report(LEADER.lower(), "open", self.placed()))  # a copy duty
         os.environ.pop("BEVO_COPY_SKILLS")
-        os.environ["BEVO_COPY_SKILL"] = "{}"
-        self.assertIsNone(ondo.leader_report(LEADER.lower(), "open", self.placed()))  # one on an older runtime
-        os.environ.pop("BEVO_COPY_SKILL")
         os.environ["BEVO_VERIFY"] = "1"
         self.assertIsNone(ondo.leader_report(LEADER.lower(), "open", self.placed()))  # the verifier
         os.environ.pop("BEVO_VERIFY")
