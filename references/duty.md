@@ -147,7 +147,7 @@ once the duty is being deleted (then it is the owner's card), so it is done at t
 funding card's USDC from Base to the wallet's own address on Ethereum, then sends it to Ondo's
 deposit address (a send from a duty's own wallet runs hands-free; an `acp trade` naming another
 `--recipient` always asks). On the main wallet it is one bridge straight to Ondo, a card. Never
-deposit with your own `acp trade --recipient` in a duty. Its `status`:
+deposit with your own `acp trade --recipient` in a duty; the one deposit command is `scripts/deposit.py`, which `ready` builds the same way. Its `status`:
 
 | `status` | Do |
 | --- | --- |

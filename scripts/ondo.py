@@ -2343,6 +2343,34 @@ def _listed_deposit_address(owner, net, account_id):
     return None
 
 
+SKILL_MD = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "SKILL.md")
+
+
+def portfolio_name():
+    with open(SKILL_MD, encoding="utf-8") as f:
+        lines = f.read().split("\n")
+    if not lines or lines[0].strip() != "---":
+        raise Refused("SKILL.md has no frontmatter")
+    for line in lines[1:]:
+        if line.strip() == "---":
+            break
+        if line.startswith("metadata:"):
+            name = json.loads(line[len("metadata:"):])["butler"]["portfolio"]["name"]
+            if isinstance(name, str) and name.strip():
+                return name
+            break
+    raise Refused("SKILL.md frontmatter has no metadata.butler.portfolio.name")
+
+
+def deposit_argv(amount_text, chain_id, recipient, idempotency_key, env=None):
+    env = os.environ if env is None else env
+    argv = ["acp", "trade", "--token-in", "usdc", "--amount-in", amount_text, "--token-out", "usdc",
+            "--chain-out", str(chain_id), "--recipient", recipient, "--idempotency-key", idempotency_key]
+    if env.get("BUTLER_TRADE_PURPOSE") == "1":
+        argv += ["--purpose", "deposit", "--venue", portfolio_name()]
+    return argv
+
+
 def deposit_plan(owner, amount):
     usdc = _positive(amount, "--amount")
     if usdc != round(usdc, 2):
@@ -2691,9 +2719,7 @@ def ready(owner, need, deposit, key, accept_terms=False):
     send_key = _money_key(owner, key, "deposit", attempt)
     plan = deposit_plan(owner, _text(amount))
     transit_add(owner, "deposit", amount, send_key)
-    got = _butler(["acp", "trade", "--token-in", "usdc", "--amount-in", _text(amount), "--token-out", "usdc",
-                   "--chain-out", str(plan["chainId"]), "--recipient", plan["depositAddress"],
-                   "--idempotency-key", send_key], timeout=300)
+    got = _butler(deposit_argv(_text(amount), plan["chainId"], plan["depositAddress"], send_key), timeout=300)
     state, code = got.get("status"), got.get("code")
     out["depositUsd"] = float(amount)
     if code in READY_WAIT_CODES or state == "manual_signing_required" or (got and _placed(got) == "refused"):

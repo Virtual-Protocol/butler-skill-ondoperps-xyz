@@ -755,6 +755,30 @@ class ForDutiesTest(OndoTest):
         self.assertEqual(self.butler.sends, [])
         self.assertIn("--recipient", self.butler.trades[0])
 
+    def deposit_trade(self, flag):
+        self.broke()
+        self.ondo.ON_MAIN = True
+        self.duty_wallet(eth="60")
+        env = {k: v for k, v in os.environ.items() if k != "BUTLER_TRADE_PURPOSE"}
+        if flag is not None:
+            env["BUTLER_TRADE_PURPOSE"] = flag
+        saved = dict(os.environ)
+        os.environ.clear()
+        os.environ.update(env)
+        self.addCleanup(lambda: (os.environ.clear(), os.environ.update(saved)))
+        self.ondo.ready(OWNER, "50", None, "m1", True)
+        return self.butler.trades[0]
+
+    def test_a_ready_deposit_carries_the_purpose_flags_only_when_the_gate_is_1(self):
+        argv = self.deposit_trade("1")
+        self.assertEqual(argv[-4:], ["--purpose", "deposit", "--venue", "Ondo Perps"])
+
+    def test_a_ready_deposit_is_unchanged_without_the_gate(self):
+        argv = self.deposit_trade(None)
+        self.assertNotIn("--purpose", argv)
+        self.assertNotIn("--venue", argv)
+        self.assertEqual(argv[-2], "--idempotency-key")
+
     def test_nothing_is_deposited_until_the_wallet_is_its_accounts_withdrawal_address(self):
         # Staging, 2026-12-01: Cloudflare blocked adding the address, the deposit went in anyway,
         # and the duty's delete could never bring the money back out.

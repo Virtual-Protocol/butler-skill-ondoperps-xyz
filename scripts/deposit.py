@@ -1,35 +1,16 @@
 #!/usr/bin/env python3
-import json
 import os
 import re
 import subprocess
 import sys
-from decimal import Decimal
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import ondo  # noqa: E402
 
-SKILL_MD = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "SKILL.md")
 KEY_RE = re.compile(r"[A-Za-z0-9:_-]{1,96}")
 ADDRESS_RE = re.compile(r"0x[0-9a-fA-F]{40}")
 ETHEREUM = 1
-
-
-def portfolio_name():
-    with open(SKILL_MD, encoding="utf-8") as f:
-        lines = f.read().split("\n")
-    if not lines or lines[0].strip() != "---":
-        raise ondo.Refused("SKILL.md has no frontmatter")
-    for line in lines[1:]:
-        if line.strip() == "---":
-            break
-        if line.startswith("metadata:"):
-            name = json.loads(line[len("metadata:"):])["butler"]["portfolio"]["name"]
-            if isinstance(name, str) and name.strip():
-                return name
-            break
-    raise ondo.Refused("SKILL.md frontmatter has no metadata.butler.portfolio.name")
 
 
 def build(amount, recipient, key, env=None):
@@ -41,11 +22,7 @@ def build(amount, recipient, key, env=None):
         raise ondo.Refused("--recipient must be the 0x deposit address from this turn's deposit-plan")
     if not KEY_RE.fullmatch(str(key or "")):
         raise ondo.Refused("--key must match ^[A-Za-z0-9:_-]{1,96}$")
-    argv = ["acp", "trade", "--token-in", "usdc", "--amount-in", ondo._text(usdc), "--token-out", "usdc",
-            "--chain-out", str(ETHEREUM), "--recipient", recipient, "--idempotency-key", f"{key}:deposit"]
-    if env.get("BUTLER_TRADE_PURPOSE") == "1":
-        argv += ["--purpose", "deposit", "--venue", portfolio_name()]
-    return argv
+    return ondo.deposit_argv(ondo._text(usdc), ETHEREUM, recipient, f"{key}:deposit", env)
 
 
 def known_address(recipient):
