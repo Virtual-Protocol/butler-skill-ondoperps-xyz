@@ -21,6 +21,7 @@ import time
 # A `__pycache__` beside the scripts would read as a changed install, which the sync refuses to run.
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+sys.modules.setdefault("portfolio", sys.modules[__name__])
 import ondo  # noqa: E402
 
 LIMIT = 50

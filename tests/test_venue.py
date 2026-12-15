@@ -532,15 +532,15 @@ class WithdrawTest(VenueTest):
         # Everything at Ondo is on the duty's key; the session only adds the withdrawal address.
         on = {a for c, a in zip(self.fake.calls, self.fake.auth) if "address_book/" not in c[1]} - {None}
         self.assertEqual((on, self.fake.posts("/v1/api_keys")), ({"api-key"}, []))
-        self.assertEqual([r["key"] for r in got["moved"]], ["NVDA-USD.P"])
-        self.assertEqual([(r["key"], r["valueUsd"]) for r in got["pending"]], [("cash", 249.0)])
+        self.assertEqual([(r["key"], r["valueUsd"]) for r in got["moved"]], [("NVDA-USD.P", 100.0), ("cash", 249.0)])
+        self.assertEqual((got["pending"], got["empty"], got["withdrawalSent"]), ([], True, 249.0))
 
     def test_the_cash_goes_to_the_last_usdc_unit_and_leaves_no_dust(self):
         self.account()
         self.cash("9.825888")
         _, got = self.cli("withdraw", "--cash")
         self.assertEqual(self.fake.posts("/v1/withdraw")[0][2]["amount"], "8.825888")
-        self.assertEqual([(r["key"], r["valueUsd"]) for r in got["pending"]], [("cash", 8.825888)])
+        self.assertEqual([(r["key"], r["valueUsd"], r["txHash"]) for r in got["moved"]], [("cash", 8.825888, None)])
 
     def test_a_teardown_with_no_key_that_can_withdraw_does_nothing_at_ondo(self):
         # A teardown cannot keep a new key, and nothing is done at Ondo on the session.
@@ -576,7 +576,7 @@ class WithdrawTest(VenueTest):
             return real(cmd, owner, *args, send=send)
         ondo._vault = read_only
         _, got = self.cli("withdraw", "--all")
-        self.assertEqual([r["key"] for r in got["pending"]], ["cash"])
+        self.assertEqual([r["key"] for r in got["moved"]], ["cash"])
         self.assertEqual(json.dumps(self.vault.items, sort_keys=True), frozen)
         # A key made here could not be kept, so none is made, and the vault's own key stays at Ondo.
         self.assertEqual((self.fake.posts("/v1/api_keys"), self.fake.deleted_keys), ([], []))
@@ -638,64 +638,121 @@ class IdempotencyKeyTest(VenueTest):
         self.assertEqual(self.cli("withdraw", "--all", "--idempotency-key")[0], 1)
         self.assertEqual(self.keyed("--all", key="a" * 96)[0], 0)
 
+    def label(self, part, n):
+        return ondo._client_id(f"{self.KEY}-{part}-{n}")
+
+    def closes(self):
+        return [b for _, p, b in self.fake.calls if p == "/v1/perps/orders" and b]
+
+    def earlier_close(self, n, filled, status):
+        label = self.label("NVDA-USD.P", n)
+        self.fake.orders[label] = {"orderId": f"e{n}", "market": "NVDA-USD.P", "side": "sell", "type": "limit",
+                                   "size": "5", "filledSize": filled, "status": status, "clientOrderId": label}
+
     def test_every_label_derives_from_the_key(self):
         self.account()
         self.cash("250")
         self.position()
         code, got = self.keyed("--all")
         self.assertEqual(code, 0)
-        close = next(b for _, p, b in self.fake.calls if p == "/v1/perps/orders" and b)
-        self.assertEqual(close["clientOrderId"], ondo._client_id(f"{self.KEY}-NVDA-USD.P"))
+        self.assertEqual(self.closes()[0]["clientOrderId"], self.label("NVDA-USD.P", 1))
         sent = self.fake.posts("/v1/withdraw")[0][2]
-        self.assertEqual(sent["customer_withdrawal_id"], ondo._client_id(f"{self.KEY}-withdraw"))
-        self.assertEqual(venue._label(self.KEY, 1, "cancel"), f"{self.KEY}-cancel")
+        self.assertEqual(sent["customer_withdrawal_id"], self.label("withdraw", 1))
+        self.assertEqual(venue._label(self.KEY, 1, "cancel"), f"{self.KEY}-cancel-1")
         self.assertEqual(venue._label(None, 7, "cancel"), "teardown-7-cancel")
+        self.assertEqual((got["empty"], got["withdrawalSent"]), (True, 249.0))
 
     def test_a_long_key_still_gives_stable_labels_ondo_takes(self):
         key = "k" * 96
-        one, two = venue._label(key, 1, "NVDA-USD.P"), venue._label(key, 2, "NVDA-USD.P")
+        one, two = venue._label(key, 1, "NVDA-USD.P", 3), venue._label(key, 2, "NVDA-USD.P", 3)
         self.assertEqual(one, two)
+        self.assertTrue(one.endswith("-NVDA-USD.P-3"))
         self.assertLessEqual(len(one), venue.LABEL_MAX)
         self.assertEqual(ondo._client_id(one), one.replace(".", "_"))
         self.assertNotEqual(venue._label(key, 1, "withdraw"), venue._label("j" * 96, 1, "withdraw"))
 
-    def test_a_second_run_under_the_same_key_never_sends_again_and_reports_what_the_key_sent(self):
+    def test_a_partial_close_then_a_re_run_closes_the_rest_under_the_next_label(self):
         self.account()
         self.cash("250")
-        _, first = self.keyed("--all")
-        self.assertEqual((first["withdrawalSent"], first["empty"]), (249.0, False))
-        _, again = self.keyed("--all")
-        self.assertEqual(len(self.fake.posts("/v1/withdraw")), 1)
-        self.assertEqual(again["withdrawalSent"], 249.0)
-        self.assertEqual([(r["key"], r["reason"]) for r in again["kept"]], [("cash", "refused")])
-        self.assertFalse(again["empty"])
-        self.cash("0.5")
-        _, last = self.keyed("--all")
-        self.assertEqual((last["withdrawalSent"], last["empty"]), (249.0, True))
-        self.assertEqual([r["reason"] for r in last["kept"]], ["below_minimum"])
-        self.assertEqual(len(self.fake.posts("/v1/withdraw")), 1)
+        self.fake.positions = [{"market": "NVDA-USD.P", "direction": "long", "netQuantity": "2", "usedMargin": "40"}]
+        self.earlier_close(1, "3", "canceled")
+        self.keyed("--all")
+        close = self.closes()[0]
+        self.assertEqual((close["clientOrderId"], close["size"]), (self.label("NVDA-USD.P", 2), "2"))
 
-    def test_the_key_s_withdrawal_is_found_on_ondo_when_this_butler_kept_no_record(self):
-        self.account()
-        self.cash("250")
-        self.fake.withdrawals[ondo._client_id(f"{self.KEY}-withdraw")] = {"withdrawal_id": "w7",
-                                                                          "withdrawal_status": "pending"}
-        self.fake.withdrawal_rows = [{"withdrawal_id": "w7", "size": "120.5", "status": "WITHDRAWAL_PENDING"}]
-        _, got = self.keyed("--cash")
-        self.assertEqual(self.fake.posts("/v1/withdraw"), [])
-        self.assertEqual(got["withdrawalSent"], 120.5)
-
-    def test_a_close_already_placed_under_the_key_is_not_placed_again(self):
+    def test_an_unfilled_close_is_retried_under_the_next_label(self):
         self.account()
         self.cash("250")
         self.position()
-        label = ondo._client_id(f"{self.KEY}-NVDA-USD.P")
-        self.fake.orders[label] = {"orderId": "o5", "market": "NVDA-USD.P", "side": "sell", "type": "limit",
-                                   "size": "5", "filledSize": "0", "status": "canceled", "clientOrderId": label}
+        self.earlier_close(1, "0", "canceled")
+        self.earlier_close(2, "0", "canceled")
+        self.keyed("--all")
+        self.assertEqual([c["clientOrderId"] for c in self.closes()], [self.label("NVDA-USD.P", 3)])
+
+    def test_a_close_still_live_at_ondo_is_waited_for_not_sent_again(self):
+        self.account()
+        self.cash("250")
+        self.position()
+        self.earlier_close(1, "0", "pending")
         _, got = self.keyed("--all")
-        self.assertEqual([b for _, p, b in self.fake.calls if p == "/v1/perps/orders" and b], [])
-        self.assertEqual([(r["key"], r["reason"]) for r in got["kept"]], [("NVDA-USD.P", "price_too_far")])
+        self.assertEqual(self.closes(), [])
+        self.assertEqual([(r["key"], r["reason"]) for r in got["kept"]], [("NVDA-USD.P", "close_failed")])
         self.assertEqual((got["empty"], self.fake.posts("/v1/withdraw")), (False, []))
+
+    def test_closes_stop_after_the_cap(self):
+        self.account()
+        self.cash("250")
+        self.position()
+        for n in range(1, venue.ATTEMPTS_MAX + 1):
+            self.earlier_close(n, "0", "canceled")
+        _, got = self.keyed("--all")
+        self.assertEqual(self.closes(), [])
+        self.assertEqual([r["reason"] for r in got["kept"]], ["close_failed"])
+
+    def test_a_full_fill_then_a_re_run_sends_nothing_while_the_withdrawal_is_open(self):
+        self.account()
+        self.cash("250")
+        self.position()
+        _, first = self.keyed("--all")
+        self.assertEqual((first["empty"], first["withdrawalSent"]), (True, 249.0))
+        self.fake.positions = []
+        self.fake.calls.clear()
+        _, again = self.keyed("--all")
+        self.assertEqual((self.closes(), self.fake.posts("/v1/withdraw")), ([], []))
+        self.assertEqual([(r["key"], r["title"]) for r in again["pending"]], [("cash", venue.WAIT_TITLE)])
+        self.assertEqual((again["empty"], again["withdrawalSent"]), (False, 249.0))
+        self.cash("0.5")
+        _, last = self.keyed("--all")
+        self.assertEqual((last["empty"], last["withdrawalSent"]), (True, 249.0))
+        self.assertEqual(self.fake.posts("/v1/withdraw"), [])
+
+    def test_a_failed_withdrawal_then_a_re_run_withdraws_under_the_next_label(self):
+        self.account()
+        self.cash("250")
+        self.keyed("--cash")
+        self.fake.withdrawals[self.label("withdraw", 1)]["withdrawal_status"] = "failure"
+        _, got = self.keyed("--cash")
+        sent = [b["customer_withdrawal_id"] for _, _, b in self.fake.posts("/v1/withdraw")]
+        self.assertEqual(sent, [self.label("withdraw", 1), self.label("withdraw", 2)])
+        self.assertEqual((got["empty"], got["withdrawalSent"]), (True, 249.0))
+
+    def test_new_cash_after_a_completed_withdrawal_leaves_too_and_the_sum_carries_both(self):
+        self.account()
+        self.cash("250")
+        self.fake.withdrawals[self.label("withdraw", 1)] = {"withdrawal_id": "w7", "withdrawal_status": "complete"}
+        self.fake.withdrawal_rows = [{"withdrawal_id": "w7", "size": "120.5", "status": "WITHDRAWAL_SUCCESS"}]
+        _, got = self.keyed("--cash")
+        sent = [b["customer_withdrawal_id"] for _, _, b in self.fake.posts("/v1/withdraw")]
+        self.assertEqual(sent, [self.label("withdraw", 2)])
+        self.assertEqual(got["withdrawalSent"], 369.5)
+
+    def test_any_withdrawal_ondo_still_lists_open_holds_the_cash(self):
+        self.account()
+        self.cash("250")
+        self.fake.withdrawal_rows = [{"withdrawal_id": "w3", "size": "10", "status": "WITHDRAWAL_PENDING"}]
+        _, got = self.keyed("--cash")
+        self.assertEqual(self.fake.posts("/v1/withdraw"), [])
+        self.assertEqual(([r["key"] for r in got["pending"]], got["empty"]), (["cash"], False))
 
 
 class EmptyAndSentTest(VenueTest):
@@ -730,6 +787,13 @@ class EmptyAndSentTest(VenueTest):
         self.cash("50")
         _, got = self.cli("withdraw", "--cash")
         self.assertEqual(got["withdrawalSent"], 49.0)
+
+    def test_an_accepted_withdrawal_counts_as_gone(self):
+        self.account()
+        self.cash("50")
+        _, got = self.cli("withdraw", "--cash")
+        self.assertEqual([(r["key"], r["txHash"]) for r in got["moved"]], [("cash", None)])
+        self.assertEqual((got["pending"], got["empty"]), ([], True))
 
     def test_a_sent_withdrawal_with_a_hash_is_moved_and_empty(self):
         self.account()

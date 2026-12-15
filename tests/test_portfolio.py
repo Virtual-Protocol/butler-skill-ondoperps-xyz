@@ -1,5 +1,6 @@
 """`scripts/portfolio.py`: Ondo's reads as `portfolio/v1`, with no network."""
 import contextlib
+import subprocess
 import io
 import os
 import tempfile
@@ -235,6 +236,28 @@ class ReadTest(unittest.TestCase):
         ondo._book = lambda market: ([], [])
         row = self.run_main(LIVE, api)[0]["closeOut"]["positions"][0]
         self.assertEqual((row["closePrice"], row["fairPrice"], row["closable"]), (None, None, False))
+
+    def test_run_as_a_script_a_close_out_failure_keeps_its_own_code(self):
+        driver = "\n".join([
+            "import json, os, runpy, sys",
+            f"sys.path.insert(0, {str(SCRIPTS)!r})",
+            "sys.dont_write_bytecode = True",
+            "import ondo",
+            f"ondo.TRANSIT_FILE = os.path.join({self.tmp.name!r}, 'in-transit.json')",
+            f"ondo.DEPOSIT_TO_FILE = os.path.join({self.tmp.name!r}, 'deposit-to.json')",
+            "ondo._vault = lambda cmd, owner, *a, send=None: {'ok': True, 'state': 'ok', 'session': "
+            "{'termsAccepted': True, 'apiKey': {'keyId': 'k', 'secret': 's'}}}",
+            "def http(method, path, **kw):",
+            "    if path.startswith('/v1/wallet'):",
+            "        return []",
+            "    raise ondo.ApiError('busy', 'slow down', 429)",
+            "ondo._http = http",
+            f"sys.argv = ['portfolio.py', '--address', {WALLET!r}]",
+            f"runpy.run_path({str(SCRIPTS / 'portfolio.py')!r}, run_name='__main__')",
+        ])
+        done = subprocess.run([sys.executable, "-c", driver], capture_output=True, text=True, timeout=30)
+        got = json.loads(done.stdout)
+        self.assertEqual(got["error"]["code"], "RATE_LIMITED", done.stderr)
 
     def test_an_error_carries_known_account_only_when_the_wallet_has_an_account(self):
         down = {"/v1/perps/balance": ondo.ApiError("x", "y", 503)}

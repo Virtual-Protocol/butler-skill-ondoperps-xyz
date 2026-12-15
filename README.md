@@ -162,18 +162,22 @@ refusal names the earlier key, or the amount, time and Ondo's id. `--another` is
 own ask after hearing this.
 
 **Teardown under a key.** `venue.py withdraw` takes `--idempotency-key <key>` (1 to 96 letters, digits,
-`:`, `_` or `-`; anything else is refused). Under a key every label comes from it: the cancel
-`<key>-cancel`, each close `<key>-<market>` (its Ondo `clientOrderId`) and the withdrawal
-`<key>-withdraw` (its `customer_withdrawal_id`); a key too long for Ondo's 64 characters is replaced by
-the first 24 hex digits of its SHA-256 before the suffix. A second run under the same key finds the
-earlier close or withdrawal at Ondo and never places it again: a close already placed leaves the
-position `kept` (`price_too_far`), and cash that arrived after the key's withdrawal stays `kept`
-(`refused`). Without a key the labels are `teardown-<unix seconds>-...`, as before. Every answer carries
-`empty` (true only when nothing is `pending` and nothing is `kept` but dust under Ondo's fee, which
-stays a `below_minimum` row) and `withdrawalSent`: under a key, the USD of the key's withdrawal,
-from the record above or else Ondo's withdrawal list, whichever run sent it; without one, what this run
-sent. A withdrawal Ondo accepted without a hash yet is `pending`, so that run is not `empty`; the next
-run under the key is. It never carries `holdUntil`.
+`:`, `_` or `-`; anything else is refused). Under a key every label comes from it and an attempt number
+`n` from 1 to 20: the cancel `<key>-cancel-1`, each close `<key>-<market>-<n>` (its Ondo
+`clientOrderId`) and each withdrawal `<key>-withdraw-<n>` (its `customer_withdrawal_id`); a label too
+long for Ondo's 64 characters uses the first 24 hex digits of the key's SHA-256 in place of the key. A
+copy Stop retries with the same key until the venue is empty, so a run reads what the earlier labels did
+before sending anything. A close still live at Ondo is waited for (`kept`, `close_failed`); one that
+ended unfilled or partly filled while the position is still held is followed by the remainder under the
+next `n`; a position that is gone is never closed again. A further withdrawal is filed only when every
+earlier one under the key is complete or failed and Ondo lists no withdrawal still open; otherwise the
+cash is `pending` until it lands. After 20 attempts the run stops and keeps what is left. Without a key
+the labels are `teardown-<unix seconds>-...`, as before. A withdrawal Ondo accepted is `moved` (its
+`txHash` null until Ondo gives one): it counts as gone. Every answer carries `empty` (true only when
+nothing is `pending` and nothing is `kept` but dust under Ondo's fee, which stays a `below_minimum` row)
+and `withdrawalSent`: under a key, the USD of every withdrawal filed under it that did not fail, from the
+record above or else Ondo's status and list, plus this run's; without one, what this run sent. It never
+carries `holdUntil`.
 
 **Open question for a working teardown:** once a duty stops, nothing can save a renewed session (the
 pinned vault is read-only). After Ondo's session runs out, about a day, `precheck` reads on the
