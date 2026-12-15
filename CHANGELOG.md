@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.2.0
+
+- **One close-out view for `portfolio` and `precheck`.** `scripts/portfolio.py` adds a top-level `closeOut`
+  (`freeUsd`, `inTransitUsd`, positions with size, fair price and its source, the book's close price,
+  entry price and `closable`, orders, `held`, `holdUntil`) to a full `done` read, and `knownAccount: true`
+  to an error answer when the wallet has an Ondo account. `venue.py precheck` is a thin wrapper over the
+  same `close_out` function.
+- **Money in transit is recorded.** Withdrawals, duty deposits and `wait-deposit` write a record before
+  sending, settled by Ondo's own final status. A failed or overdue (2 h) transfer makes the venue
+  unreadable instead of 0. README "Money in transit".
+- **`withdraw --all` closes only at a fair price.** Each close is a bounded reduce-only IOC at most 10%
+  (or $1 for the whole position) beyond Ondo's mark; otherwise `price_too_far` / `no_counterparty`. The
+  cash goes once, after the closes, and not while a close is pending.
+- `withdraw --all` withdraws no cash while a position is kept (reported `pending`); a partial fill
+  reports the closed part as moved; `closeOut` position `size` is negative for a short; the main-wallet
+  `ready` deposit is recorded as in transit too.
+- SKILL.md body trimmed to ~10k characters: quote, order and error-table detail moved to
+  `references/trading.md` and `references/cards.md`.
+
 ## 0.1.0
 
 First release. Perpetuals on Ondo Perps (stocks, ETFs, indices, commodities, FX, pre-IPO and

@@ -182,3 +182,18 @@ read `twap-status`.
 - *"Only 1.00 of the 1.62 filled; the rest was cancelled. Want me to quote the
   remainder?"*
 - *"Closed. You made $4.10 after $0.25 in fees; $64.10 is free in your Ondo account."*
+
+## Quote and order details (moved from SKILL.md)
+
+- `<SIDE>` is `long` or `short`. "$40 at 2x" and "with $40" are `--margin`; `--usd` or `--size`
+  (asset) only for "a $40 position" or "0.3 NVDA". No leverage given: ask.
+- Offer only quote fields: `position_usd` and `margin_usd`, `liquidation_line` first and word
+  for word, `fee_usd`, `funding.who`, every `warnings` line, and `loss_at_stop_usd` when they set a stop.
+  Then ask, with the liquidation price.
+- A limit order: `--limit <limit_price>` in place of `--worst-price` (add `--ioc` for "now at
+  my price or not at all"); the stops they agreed go in as the quote gave them. Partly filled:
+  say the `filledSize`.
+- Close: `--limit` rests the close at their price.
+- Stops: `stops --clear` removes both; `--quantity` or `--percent` covers part. `cancel --order-id <id>`
+  takes one resting order off.
+- `withdraw --all` takes the most Ondo allows.

@@ -79,3 +79,17 @@ that decide what to do next:
 | `cannot reach Ondo Perps` | no answer | nothing is known; read again later |
 | `net_position_too_large` / `too_many_open_orders` / `trading_disabled` / `account_in_liquidation` | Ondo's limit or halt | give it as written and stop |
 | `not the one this helper knows` | Ondo changed its sign-in | stop and say so |
+
+## Answers and what to do
+
+| Answer | What to do |
+| --- | --- |
+| `tradeable: false` | Give the `reasons` as written. Never resize, re-lever or pick another market yourself. |
+| `the market moved past the agreed price`, `the quote is stale` | Nothing was sent. Quote again and ask again. |
+| `nothing filled` | Nobody traded inside the bound; nothing moved. Quote again; never widen `--slippage` without their yes. |
+| `insufficient_margin`, `insufficient_funds` | Not enough available; read `account` and say so. |
+| `account_not_allowed`, `forbidden`, `account_cannot_be_verified` | Ondo will not serve this account or place. Say so; never look for a way round. |
+| `not this wallet's`, `nothing is waiting for approval`, `30 minutes old` | Nothing happened. Prepare it again, new key, new card. |
+| `run \`login\`` | Ondo's sign-in lapsed: `login`, its card, then the same command again. |
+| `Butler's vault`, `must be redeployed`, `its own wallet` | Stop and say so; nothing was done. |
+| Helper `error: ...`, other codes | Give it as written; nothing was sent unless it says so (`references/cards.md`). |

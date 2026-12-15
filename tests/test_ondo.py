@@ -593,6 +593,18 @@ class ForDutiesTest(OndoTest):
         self.assertEqual(self.ready()["status"], "ready")
         self.assertEqual(len(self.butler.trades), 1)
 
+    def test_a_main_wallet_deposit_is_recorded_before_the_send_and_dropped_when_refused(self):
+        self.broke()
+        seen = []
+        self.butler.trade_answer = lambda argv: (seen.append(self.ondo.transit_records(OWNER)),
+                                                 {"status": "refused", "code": "wallet_short"})[1]
+        self.assertEqual(self.ready(deposit="30")["status"], "waiting_funds")
+        self.assertEqual([(r["kind"], r["usd"]) for r in seen[0]], [("deposit", "30")])
+        self.assertEqual(self.ondo.transit_records(OWNER), [])
+        self.butler.trade_answer = None
+        self.assertEqual(self.ready(deposit="30")["status"], "depositing")
+        self.assertEqual([(r["kind"], r["usd"]) for r in self.ondo.transit_records(OWNER)], [("deposit", "30")])
+
     def test_ready_tries_a_new_key_when_the_wallet_could_not_cover_the_send_yet(self):
         self.broke()
         self.butler.trade_answer = lambda argv: {"status": "refused", "code": "wallet_short"}
