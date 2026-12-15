@@ -16,6 +16,8 @@ import types
 import unittest
 from unittest import mock
 
+from duty_words import LanguageChecks, Said, run_duty
+
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 DUTY = ROOT / "templates" / "ondo-coin-hedge" / "duty.py"
 RECIPE = json.loads((ROOT / "templates" / "ondo-coin-hedge" / "recipe.json").read_text())
@@ -198,9 +200,12 @@ class Holding:
         return self.readable
 
 
-class FakeBevo(types.ModuleType):
+class FakeBevo(Said, types.ModuleType):
+    Done = Done
+
     def __init__(self, world, ticks, state, each_tick, service):
         super().__init__("bevo")
+        self.init_said()
         self.SERVICE_ID = service
         self.world, self.n_ticks, self.state, self.each_tick = world, ticks, state, each_tick
         self.orders = Orders(world)
@@ -234,15 +239,6 @@ class FakeBevo(types.ModuleType):
         assert name in RECIPE["status"], name
         self.statuses.append((name, values))
 
-    def notify(self, name, quiet=False, push=None, **values):
-        assert name in RECIPE["notes"], name
-        (self.quiet if quiet else self.notes).append((name, values))
-
-    def done(self, name=None, **values):
-        assert name in RECIPE["notes"], name
-        self.dones.append((name, values))
-        raise Done(0)
-
     def fail(self, reason):
         self.fails.append(reason)
 
@@ -260,18 +256,19 @@ def funded(world):
     return world
 
 
-def run(world, ticks=3, params=None, state=None, each_tick=None, helper=True, service=SERVICE):
+def run(world, ticks=3, params=None, state=None, each_tick=None, helper=True, service=SERVICE, locale=None):
     with tempfile.TemporaryDirectory() as scripts:
         if helper:
             (pathlib.Path(scripts) / "ondo.py").write_text("")
         fake = FakeBevo(world, ticks, dict(state or {}), each_tick, service)
+        fake.locale = locale
         settings = {"ONDO_SCRIPTS": scripts, **PARAMS, **(params or {})}
         old_bevo, saved = sys.modules.get("bevo"), os.environ.get("PARAMS")
         sys.modules["bevo"] = fake
         os.environ["PARAMS"] = json.dumps(settings)
         try:
             with mock.patch("time.time", lambda: world.clock):
-                exec(compile(DUTY.read_text(), str(DUTY), "exec"), {"__name__": "__main__"})
+                run_duty(DUTY, fake)
         except Done:
             pass
         finally:
@@ -648,6 +645,40 @@ class FundingTest(unittest.TestCase):
         world.clock += 15 * DAY
         fake = run(world, ticks=30, state=dict(first.state))
         self.assertEqual(len(commands(world, "funding")), 2)  # the one before opening, and one check since
+
+
+class Languages(LanguageChecks, unittest.TestCase):
+    """Every note in en, ko and zh from duty.py's own table, in the chat's language as filed, else
+    the owner's app language."""
+
+    DUTY = DUTY
+    RECIPE_PATH = ROOT / "templates" / "ondo-coin-hedge" / "recipe.json"
+
+    def test_english_unless_asked(self):
+        _, fake = opened()
+        self.assertEqual(fake.texts, ["Hedge open: short 0.0016 BTC on Ondo near $60,000 and the same amount of the coin "
+                                      "in this duty's wallet · $96 a side · funding and Ondo's rewards arrive in the "
+                                      "Ondo account"])
+        self.assertEqual(fake.pushes, ["Hedge open on Ondo"])
+
+    def test_korean_as_filed(self):
+        world = funded(World())
+        world.funding[72] = -0.03
+
+        def hourly(i, w):
+            w.clock += 3540
+
+        fake = run(world, ticks=30, state=OPEN_STATE, each_tick=hourly, params={"LANGUAGE": "ko"})
+        self.assertEqual(fake.texts, ["아직 진입하지 않았어요: 지난 72시간 동안 Ondo에서 숏이 펀딩비로 0.03%를 냈고, "
+                                      "이 임무는 숏이 펀딩비를 받을 때만 진입해요 · 계속 확인할게요"])
+        self.assertEqual(fake.pushes, ["진입 대기 중"])
+
+    def test_chinese_from_the_app_language_with_a_signed_result(self):
+        world, first = opened()
+        world.ondo.cash -= 8
+        fake = run(world, ticks=3, state=dict(first.state), locale="zh")
+        self.assertEqual(fake.summaries, ["已在你设定的 3% 亏损上限处平掉两边 · 此任务共有 $200.04，较开始时 -$8.96 · "
+                                          "删除此任务即可把资金转回"])
 
 
 if __name__ == "__main__":

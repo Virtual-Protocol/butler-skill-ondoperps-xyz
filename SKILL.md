@@ -175,7 +175,8 @@ it.
 
 Open now or at a price, close at a gain, stop or time, N times: the `ondo-trade` template
 when `recipe_search` finds it; else read `references/duty.md` first. Own new wallet and
-`"autoExecute": true` (main wallet only if asked).
+`"autoExecute": true` (main wallet only if asked). Every Ondo template takes `LANGUAGE`: this
+chat's (`en`, `ko`, `zh`).
 
 ## Idempotency and retries
 

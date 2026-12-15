@@ -13,6 +13,8 @@ import time
 import types
 import unittest
 
+from duty_words import LanguageChecks, Said, run_duty
+
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 DUTY = ROOT / "templates" / "ondo-trade" / "duty.py"
 RECIPE = json.loads((ROOT / "templates" / "ondo-trade" / "recipe.json").read_text())
@@ -136,9 +138,12 @@ class Ondo:
         return Result(0, {"found": True, **row} if row else {"found": False})
 
 
-class FakeBevo(types.ModuleType):
+class FakeBevo(Said, types.ModuleType):
+    Done = Done
+
     def __init__(self, ondo, ticks, state, marks=None):
         super().__init__("bevo")
+        self.init_said()
         self.SERVICE_ID = SERVICE
         self.ondo, self.n_ticks, self.state = ondo, ticks, state
         self.marks = list(marks or [])
@@ -159,26 +164,17 @@ class FakeBevo(types.ModuleType):
         assert name in RECIPE["status"], name
         self.statuses.append((name, values))
 
-    def notify(self, name, quiet=False, push=None, **values):
-        assert name in RECIPE["notes"], name
-        self.notes.append((name, values))
-
     def fail(self, reason):
         self.fails.append(reason)
 
     def log(self, line):
         self.logs.append(line)
 
-    def done(self, name=None, **values):
-        assert name in RECIPE["notes"], name
-        self.dones.append((name, values))
-        raise Done(0)
-
 
 PARAMS = {"MARKET": "NVDA", "SIDE": "long", "MARGIN_USD": 20, "LEVERAGE": 2, "TAKE_PROFIT_PCT": 5, "STOP_LOSS_PCT": 3}
 
 
-def run(ondo, ticks=3, params=None, helper=True, state=None, marks=None, drop=()):
+def run(ondo, ticks=3, params=None, helper=True, state=None, marks=None, drop=(), locale=None):
     with tempfile.TemporaryDirectory() as scripts:
         if helper:
             (pathlib.Path(scripts) / "ondo.py").write_text("")
@@ -186,11 +182,12 @@ def run(ondo, ticks=3, params=None, helper=True, state=None, marks=None, drop=()
         for name in drop:
             settings.pop(name, None)
         fake = FakeBevo(ondo, ticks, state if state is not None else {}, marks)
+        fake.locale = locale
         old_bevo, saved = sys.modules.get("bevo"), os.environ.get("PARAMS")
         sys.modules["bevo"] = fake
         os.environ["PARAMS"] = json.dumps(settings)
         try:
-            exec(compile(DUTY.read_text(), str(DUTY), "exec"), {"__name__": "__main__"})
+            run_duty(DUTY, fake)
         except Done:
             pass
         finally:
@@ -287,7 +284,7 @@ class OndoTradeTest(unittest.TestCase):
         fake = run(ondo, ticks=2, marks=[100.0, 100.0])
         self.assertEqual(len(commands(ondo, "open")), 1)
         self.assertEqual(len(commands(ondo, "order")), 1)
-        self.assertIn("opened", [n for n, _ in fake.notes])
+        self.assertIn("opened_long", [n for n, _ in fake.notes])
 
     def test_an_open_refused_before_sending_keeps_its_key_for_the_next_tick(self):
         ondo = Ondo(available=50)
@@ -361,10 +358,45 @@ class OndoTradeTest(unittest.TestCase):
     def test_the_recipe_names_every_note_and_status_the_program_uses(self):
         import re
         code = DUTY.read_text()
-        used = set(re.findall(r'bevo\.(?:done|notify|status)\("(\w+)"', code))
-        named = set(RECIPE["notes"]) | set(RECIPE["status"])
-        self.assertEqual(sorted(used - named), [])
+        used = set(re.findall(r'bevo\.status\("(\w+)"', code))
+        self.assertEqual(sorted(used - set(RECIPE["status"])), [])
         self.assertEqual(sorted(set(RECIPE["params"]["properties"]) - set(re.findall(r'PARAMS\.get\("(\w+)"\)', code))), [])
+
+
+class Languages(LanguageChecks, unittest.TestCase):
+    """Every note in en, ko and zh from duty.py's own table, in the chat's language as filed, else
+    the owner's app language."""
+
+    DUTY = DUTY
+    RECIPE_PATH = ROOT / "templates" / "ondo-trade" / "recipe.json"
+    LONG = {"trade": 100, "MARKET": "SPACEX-PREIPO", "pnl": "-$123,456.78"}
+
+    def test_english_unless_asked(self):
+        fake = run(Ondo(), ticks=2, marks=[103.0, 103.0])
+        self.assertEqual(fake.texts, ["Trade 1: long 0.4 NVDA at $100 · $20 margin · liquidation $80.5"])
+        self.assertEqual(fake.pushes, ["Ondo trade 1 opened: long NVDA"])
+        self.assertEqual(fake.summaries, ["All 1 trade(s) done: +$1.20 · delete this duty to withdraw"])
+
+    def test_korean_as_filed(self):
+        fake = run(Ondo(), ticks=2, marks=[103.0, 103.0], params={"LANGUAGE": "ko"}, locale="zh-CN")
+        self.assertEqual(fake.texts, ["거래 1: NVDA 0.4 롱 진입, 가격 $100 · 증거금 $20 · 청산가 $80.5"])
+        self.assertEqual(fake.pushes, ["Ondo 거래 1 진입: NVDA 롱"])
+        self.assertEqual(fake.summaries, ["거래 1회 모두 완료: +$1.20 · 출금하려면 이 임무를 삭제하세요"])
+
+    def test_chinese_from_the_app_language_when_none_was_filed(self):
+        fake = run(Ondo(), ticks=2, marks=[103.0, 103.0], locale="zh-CN")
+        self.assertEqual(fake.pushes, ["Ondo 第 1 笔交易已开仓：做多 NVDA"])
+        self.assertEqual(fake.summaries, ["全部 1 笔交易已完成：+$1.20 · 删除此任务即可提现"])
+
+    def test_a_loss_carries_its_sign(self):
+        fake = run(Ondo(), ticks=3, marks=[97.0, 97.0, 97.0], params={"MAX_TRADES": 2})
+        self.assertEqual(fake.texts[1], "Trade 1 closed: -$1.20 after fees · 1 to go")
+        self.assertEqual(fake.pushes[1], "Ondo trade 1 closed: -$1.20")
+
+    def test_a_short_says_short(self):
+        fake = run(Ondo(), ticks=1, params={"SIDE": "short", "LANGUAGE": "zh"})
+        self.assertEqual([name for name, _ in fake.notes], ["opened_short"])
+        self.assertTrue(fake.texts[0].startswith("第 1 笔交易：做空 0.4 NVDA"), fake.texts[0])
 
 
 if __name__ == "__main__":

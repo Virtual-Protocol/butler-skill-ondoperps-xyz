@@ -15,6 +15,8 @@ import types
 import unittest
 from unittest import mock
 
+from duty_words import LanguageChecks, Said, run_duty
+
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 DUTY = ROOT / "templates" / "ondo-delta-neutral" / "duty.py"
 RECIPE = json.loads((ROOT / "templates" / "ondo-delta-neutral" / "recipe.json").read_text())
@@ -175,9 +177,12 @@ class Orders:
         return types.SimpleNamespace(placed=len(self.out), approval=self.approval, queued=0)
 
 
-class FakeBevo(types.ModuleType):
+class FakeBevo(Said, types.ModuleType):
+    Done = Done
+
     def __init__(self, world, ticks, state, each_tick, service):
         super().__init__("bevo")
+        self.init_said()
         self.SERVICE_ID = service
         self.world, self.n_ticks, self.state, self.each_tick = world, ticks, state, each_tick
         self.orders = Orders(world)
@@ -201,15 +206,6 @@ class FakeBevo(types.ModuleType):
         assert name in RECIPE["status"], name
         self.statuses.append((name, values))
 
-    def notify(self, name, quiet=False, push=None, **values):
-        assert name in RECIPE["notes"], name
-        self.notes.append((name, values))
-
-    def done(self, name=None, **values):
-        assert name in RECIPE["notes"], name
-        self.dones.append((name, values))
-        raise Done(0)
-
     def fail(self, reason):
         self.fails.append(reason)
 
@@ -230,18 +226,19 @@ def funded(world, each=104.0):
     return world
 
 
-def run(world, ticks=3, params=None, state=None, each_tick=None, helper=True, service=SERVICE):
+def run(world, ticks=3, params=None, state=None, each_tick=None, helper=True, service=SERVICE, locale=None):
     with tempfile.TemporaryDirectory() as scripts:
         if helper:
             (pathlib.Path(scripts) / "ondo.py").write_text("")
         fake = FakeBevo(world, ticks, dict(state or {}), each_tick, service)
+        fake.locale = locale
         settings = {"ONDO_SCRIPTS": scripts, **PARAMS, **(params or {})}
         old_bevo, saved = sys.modules.get("bevo"), os.environ.get("PARAMS")
         sys.modules["bevo"] = fake
         os.environ["PARAMS"] = json.dumps(settings)
         try:
             with mock.patch("time.time", lambda: world.clock):
-                exec(compile(DUTY.read_text(), str(DUTY), "exec"), {"__name__": "__main__"})
+                run_duty(DUTY, fake)
         except Done:
             pass
         finally:
@@ -295,7 +292,7 @@ class SetupTest(unittest.TestCase):
         self.assertEqual((opt(hedges(fake)[0], "--side"), opt(hedges(fake)[0], "--leverage")), ("long", "2"))
         self.assertAlmostEqual(world.ondo.size, -0.0033)
         self.assertAlmostEqual(world.hl.size, 0.0033)
-        self.assertEqual([name for name, _ in fake.notes], ["opened"])
+        self.assertEqual([name for name, _ in fake.notes], ["opened_short"])
         self.assertEqual(fake.statuses[-1], ("holding", {"size": 0.0033}))
         self.assertEqual(fake.fails, [])
 
@@ -361,7 +358,7 @@ class OpenTest(unittest.TestCase):
         fake = run(world, state=OPEN_STATE)
         self.assertEqual(len(commands(world, "open")), 1)
         self.assertAlmostEqual(world.ondo.size, -world.hl.size)
-        self.assertEqual([name for name, _ in fake.notes], ["opened"])
+        self.assertEqual([name for name, _ in fake.notes], ["opened_short"])
 
     def test_a_restart_with_ondo_already_open_hedges_it_and_opens_nothing(self):
         world = funded(World())
@@ -494,6 +491,36 @@ class KeeperTest(unittest.TestCase):
         fake = run(world, ticks=4, state=OPEN_STATE)
         self.assertEqual(len(hedges(fake)), 1)
         self.assertEqual(len(commands(world, "open")), 1)
+
+
+class Languages(LanguageChecks, unittest.TestCase):
+    """Every note in en, ko and zh from duty.py's own table, in the chat's language as filed, else
+    the owner's app language."""
+
+    DUTY = DUTY
+    RECIPE_PATH = ROOT / "templates" / "ondo-delta-neutral" / "recipe.json"
+
+    def opened(self, **run_args):
+        return run(World(ready_steps=["waiting_funds", "bridging", "crediting"]), ticks=4, **run_args)
+
+    def test_chinese_from_the_app_language_when_none_was_filed(self):
+        fake = self.opened(locale="zh-TW")
+        self.assertEqual(fake.texts, ["对冲已开仓：在 Ondo 以约 $60,000 做空 0.0033 BTC，并在 Hyperliquid 反向持有同等规模 · "
+                                      "每边仓位 $198，各投入你的 $99"])
+        self.assertEqual(fake.pushes, ["Ondo 与 Hyperliquid 对冲已开仓"])
+
+    def test_korean_as_filed_with_a_signed_result(self):
+        world = funded(World())
+        state = dict(run(world, ticks=0, state=OPEN_STATE).state)
+        world.ondo.cash -= 7
+        fake = run(world, ticks=2, state=state, params={"LANGUAGE": "ko"})
+        self.assertEqual(fake.summaries, ["손실 한도 3%에 도달해 양쪽 모두 종료됐어요 · 두 계정 합계 $201, 시작 대비 -$7.00 · "
+                                          "돈을 돌려받으려면 이 임무를 삭제하세요"])
+
+    def test_a_long_on_ondo_says_long(self):
+        fake = self.opened(params={"ONDO_SIDE": "long"})
+        self.assertEqual([name for name, _ in fake.notes], ["opened_long"])
+        self.assertTrue(fake.texts[0].startswith("Hedge open: long 0.0033 BTC on Ondo"), fake.texts[0])
 
 
 if __name__ == "__main__":
