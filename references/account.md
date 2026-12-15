@@ -172,7 +172,7 @@ python3 "${BEVO_SKILLS_DIR:-$HOME/skills}/ondoperps-xyz/scripts/portfolio.py" po
 ```
 
 ```json
-{"ok":true,"status":"done","data":{"wallet":"0x1111...","asOf":"2026-11-26T05:00:00Z","currency":"USD","valueUsd":152.4,"availableUsd":101.25,"positions":[{"id":"NVDA-USD.P","market":"NVDA-USD.P","outcome":null,"side":"short","size":3,"unit":"NVDA","entryPrice":100,"markPrice":99.2,"valueUsd":297.6,"pnlUsd":2.4,"details":[{"label":"Leverage","value":"5"}]}],"orders":[]}}
+{"ok":true,"status":"done","data":{"wallet":"0x1111...","asOf":"2026-11-26T05:00:00Z","currency":"USD","valueUsd":152.4,"availableUsd":101.25,"summary":[{"key":"cash","label":"Cash","kind":"usd","value":90.48,"show":"card"},{"key":"maintenance_margin","label":"Maintenance margin","kind":"usd","value":2.0,"show":"sheet"},{"key":"margin_used","label":"Margin in use","kind":"usd","value":59.52,"show":"sheet"},{"key":"available","label":"Available","kind":"usd","value":88.48,"show":"card"}],"positions":[{"id":"NVDA-USD.P","market":"NVDA-USD.P","outcome":null,"side":"short","size":3,"unit":"NVDA","entryPrice":100,"markPrice":99.2,"valueUsd":61.92,"pnlUsd":2.4,"details":[{"label":"Position size (USD)","value":"297.6"},{"label":"Leverage","value":"5"}]}],"orders":[]},"closeOut":{"...":"..."}}
 ```
 
 Ondo shows an account only to its own credential, so the script reads on the API key the
@@ -182,12 +182,13 @@ helper keeps in the vault for that wallet, never the session. Its code is in the
 
 | Field | At Ondo |
 | --- | --- |
-| `valueUsd` | the Ondo balance: cash plus the open positions' unrealised profit or loss. It is held at Ondo, so the wallet's own figures never include it |
+| `valueUsd` | the Ondo balance (`marginBalance`): cash plus the open positions' unrealised profit or loss. It is held at Ondo, so the wallet's own figures never include it. It equals the `cash` line plus every position's `valueUsd`, and `closeOut`'s `freeUsd` plus its positions (plus any `held` dust) |
+| `summary` | four margin lines, only on the full read: `cash` (Ondo's equity less the positions' `valueUsd`: `closeOut.freeUsd`, plus dust under the fee), `maintenance_margin` (Ondo's `maintenanceMargin`, else `marginRatio` times the equity), `margin_used` (`usedMargin`), `available` = max(`cash` - `maintenance_margin`, 0) |
 | `availableUsd` | what is free to open a new position with |
 | position `side`, `size`, `unit` | long or short, and how much of the asset |
-| position `valueUsd` | the position's size in dollars. Leverage makes it larger than the money behind it, so it is not part of `valueUsd` above |
+| position `valueUsd` | the position's share of the equity: its margin plus its unrealised profit or loss (never below 0), scaled down with the others when a loss runs past one position's margin, exactly as `closeOut` counts it. The `positions` subcommand has no balance, so it gives the unscaled margin plus profit or loss |
 | position `pnlUsd` | unrealised profit or loss |
-| position `details` | leverage, margin, liquidation price, and the stop loss and take profit when set |
+| position `details` | the position's size in dollars (notional; leverage makes it larger than the money behind it), leverage, margin, liquidation price, and the stop loss and take profit when set |
 | order `type`, `price` | `limit` with its limit price; `sl`, `tp` or `stop` with the price that triggers it |
 | order `filled` | how much of `size` has already traded |
 

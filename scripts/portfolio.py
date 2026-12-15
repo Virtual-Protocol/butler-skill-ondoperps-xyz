@@ -21,6 +21,7 @@ import time
 # A `__pycache__` beside the scripts would read as a changed install, which the sync refuses to run.
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+sys.modules.setdefault("portfolio", sys.modules[__name__])
 import ondo  # noqa: E402
 
 LIMIT = 50
@@ -73,14 +74,15 @@ def _order_type(o):
     return "limit" if str(o.get("type") or "").lower() == "limit" else "other"
 
 
-def _position(p):
+def _position(p, value):
     details = [(label, p.get(field)) for label, field in (
-        ("Leverage", "leverage"), ("Margin (USD)", "usedMargin"), ("Liquidation price", "liquidationPrice"),
+        ("Position size (USD)", "notionalValue"), ("Leverage", "leverage"), ("Margin (USD)", "usedMargin"),
+        ("Liquidation price", "liquidationPrice"),
         ("Stop loss", "stopLossTriggerPrice"), ("Take profit", "takeProfitTriggerPrice"))]
     return {"id": str(p["market"])[:120], "market": str(p["market"])[:120], "outcome": None,
             "side": str(p.get("direction"))[:20], "size": abs(_num(p.get("netQuantity")) or 0), "unit": _unit(p["market"]),
             "entryPrice": _num(p.get("averageEntryPrice"), 0), "markPrice": _num(p.get("markPrice"), 0),
-            "valueUsd": _num(p.get("notionalValue")), "pnlUsd": _num(p.get("unrealizedPnl")),
+            "valueUsd": value, "pnlUsd": _num(p.get("unrealizedPnl")),
             "details": [{"label": label, "value": str(value)[:120]} for label, value in details
                         if value not in (None, "", "0")]}
 
@@ -94,16 +96,37 @@ def _order(o):
             "filled": _num(o.get("filledSize") or 0, 0), "reservedUsd": None, "placedAt": _iso(o.get("createdAt"))}
 
 
-def to_portfolio(wallet, balance, positions, orders, as_of=None):
-    """Ondo's three reads as `portfolio/v1`. `valueUsd` is the account's equity: its cash plus
-    the open positions' unrealised profit or loss. A position's own `valueUsd` is its size in
-    dollars, which leverage makes larger than the money behind it, so it is not part of the sum."""
+def _line(key, label, value, show):
+    return {"key": key, "label": label, "kind": "usd", "value": round(value, 2), "show": show}
+
+
+def _summary(balance, cash):
+    equity = max(_num(balance.get("marginBalance")) or 0, 0)
+    maintenance = _num(balance.get("maintenanceMargin"), 0)
+    if maintenance is None:
+        maintenance = max((_num(balance.get("marginRatio")) or 0) * equity, 0)
+    used = max(_num(balance.get("usedMargin")) or 0, 0)
+    return [_line("cash", "Cash", cash, "card"), _line("maintenance_margin", "Maintenance margin", maintenance, "sheet"),
+            _line("margin_used", "Margin in use", used, "sheet"),
+            _line("available", "Available", max(round(cash, 2) - round(maintenance, 2), 0), "card")]
+
+
+def to_portfolio(wallet, balance, positions, orders, as_of=None, account=None):
+    import venue
     held = [p for p in positions or [] if p.get("direction") in ("long", "short") and _num(p.get("netQuantity"))]
-    return {"wallet": wallet, "asOf": as_of or _iso(time.time()), "currency": "USD",
-            "valueUsd": max(_num(balance.get("marginBalance")) or 0, 0),
-            "availableUsd": _num(balance.get("availableMargin")),
-            "positions": [_position(p) for p in held[:LIMIT]],
-            "orders": [_order(o) for o in (orders or [])[:LIMIT]]}
+    shown = held[:LIMIT]
+    worth = [{"valueUsd": venue.position_worth(p)} for p in shown]
+    out = {"wallet": wallet, "asOf": as_of or _iso(time.time()), "currency": "USD",
+           "valueUsd": max(_num(balance.get("marginBalance")) or 0, 0),
+           "availableUsd": _num(balance.get("availableMargin"))}
+    if balance.get("marginBalance") is None:
+        values = [w["valueUsd"] for w in worth]
+    else:
+        free, values, dust = venue._entry(balance, account or {}, worth)
+        out["summary"] = _summary(balance, free + sum(d["valueUsd"] for d in dust))
+    out["positions"] = [_position(p, v) for p, v in zip(shown, values)]
+    out["orders"] = [_order(o) for o in (orders or [])[:LIMIT]]
+    return out
 
 
 def get_balances(fetch):
@@ -166,7 +189,7 @@ def read(address, what=None, fetch=None, book=None):
         view = venue.close_out(address, fetch, book)
         if view is None:
             return {"ok": True, "status": "not_used"}
-        data = to_portfolio(address, view["_balance"], view["_positions"], view["_orders"])
+        data = to_portfolio(address, view["_balance"], view["_positions"], view["_orders"], account=view["_account"])
         return {"ok": True, "status": "done", "data": data, "closeOut": venue.public(view)}
     fetch = fetch or session_fetch(address)
     if fetch is None:
