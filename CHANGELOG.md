@@ -1,5 +1,22 @@
 # Changelog
 
+## Unreleased
+
+- **The duty templates can be filed again, and speak the owner's language.** `ondo-delta-neutral`
+  (2,170 characters of notes) and `ondo-coin-hedge` (3,322) were over Butler's 1,024-character
+  cap on a duty setting, so every `duty_create` from them was refused. Each template's notes now live
+  in its `duty.py` as a reviewed `WORDS` table in en, ko and zh, and `recipe.json` has no `notes`.
+  A new optional `LANGUAGE` setting (`en`/`ko`/`zh`) is the chat's; unset, the duty reads the owner's
+  app language from `/me`, else English. Same pattern as `butler-skill-derive-xyz`.
+  - Results carry their sign: `+$1.20`, `-$7.00`, not `$-7`.
+  - `opened` is `opened_long` / `opened_short` in `ondo-trade` and `ondo-delta-neutral`, so no English
+    side word lands in a Korean or Chinese note.
+  - `ondo-trade`'s `main_wallet` and `closed_one` notes now have a push line. Finished notes have none
+    (Butler's own "done" line is the push).
+  - A venue's or the helper's own reason (`why`) is a value and stays in English.
+  - `tests/duty_words.py`: every language has the same notes and placeholders, every push fits 80
+    characters, every note is sent only through the table, and one note each renders in ko and zh.
+
 ## 0.2.0
 
 - **One close-out view for `portfolio` and `precheck`.** `scripts/portfolio.py` adds a top-level `closeOut`

@@ -17,11 +17,216 @@ STOP_LOSS_PCT, PCT_OF, CLOSE_AFTER_HOURS, MAX_TRADES, DEPOSIT_USD.
 import json
 import math
 import os
+import re
 import time
 
 import bevo
 
 PARAMS = json.loads(os.environ.get("PARAMS") or "{}")
+
+
+#: What this duty tells its owner, in each language it can speak, written and reviewed with the
+#: skill. A value is never translated: tickers, prices, sizes and Ondo's or a venue's own reason
+#: (`why`) go in as they are.
+WORDS = {
+    "en": {
+        "main_wallet": {
+            "text": "Trading your own Ondo account from your main wallet",
+            "push": "Trading Ondo from your main wallet"
+        },
+        "deposited": {
+            "text": "Sent ${amount} USDC to Ondo · lands in about 5 min"
+        },
+        "opened_long": {
+            "text": "Trade {trade}: long {size} {MARKET} at ${price} · ${margin} margin · liquidation ${liq}",
+            "push": "Ondo trade {trade} opened: long {MARKET}"
+        },
+        "opened_short": {
+            "text": "Trade {trade}: short {size} {MARKET} at ${price} · ${margin} margin · liquidation ${liq}",
+            "push": "Ondo trade {trade} opened: short {MARKET}"
+        },
+        "closed_one": {
+            "text": "Trade {trade} closed: {pnl} after fees · {left} to go",
+            "push": "Ondo trade {trade} closed: {pnl}"
+        },
+        "closed": {
+            "text": "All {trades} trade(s) done: {total} · delete this duty to withdraw"
+        },
+        "closed_main": {
+            "text": "All {trades} trade(s) done: {total} · the cash stays at Ondo"
+        },
+        "already_holding": {
+            "text": "You already hold {market} at Ondo · this duty won't trade beside it"
+        },
+        "short": {
+            "text": "Ondo has ${available}, a trade needs ${need} · delete this duty to withdraw"
+        },
+        "not_opened": {
+            "text": "Nothing opened · {why}"
+        },
+        "needs_auto": {
+            "text": "This wallet can't sign by itself · file again with auto-execute"
+        },
+        "bad_settings": {
+            "text": "Can't run: {why}"
+        }
+    },
+    "ko": {
+        "main_wallet": {
+            "text": "메인 지갑으로 내 Ondo 계정에서 거래해요",
+            "push": "메인 지갑으로 Ondo 거래 중"
+        },
+        "deposited": {
+            "text": "Ondo로 ${amount} USDC를 보냈어요 · 약 5분 뒤 도착해요"
+        },
+        "opened_long": {
+            "text": "거래 {trade}: {MARKET} {size} 롱 진입, 가격 ${price} · 증거금 ${margin} · 청산가 ${liq}",
+            "push": "Ondo 거래 {trade} 진입: {MARKET} 롱"
+        },
+        "opened_short": {
+            "text": "거래 {trade}: {MARKET} {size} 숏 진입, 가격 ${price} · 증거금 ${margin} · 청산가 ${liq}",
+            "push": "Ondo 거래 {trade} 진입: {MARKET} 숏"
+        },
+        "closed_one": {
+            "text": "거래 {trade} 종료: 수수료 반영 후 {pnl} · 남은 거래 {left}회",
+            "push": "Ondo 거래 {trade} 종료: {pnl}"
+        },
+        "closed": {
+            "text": "거래 {trades}회 모두 완료: {total} · 출금하려면 이 임무를 삭제하세요"
+        },
+        "closed_main": {
+            "text": "거래 {trades}회 모두 완료: {total} · 현금은 Ondo에 그대로 있어요"
+        },
+        "already_holding": {
+            "text": "이미 Ondo에서 {market} 포지션을 보유 중이에요 · 이 임무는 그 옆에서 거래하지 않아요"
+        },
+        "short": {
+            "text": "Ondo 잔액 ${available}, 거래에 필요한 금액 ${need} · 출금하려면 이 임무를 삭제하세요"
+        },
+        "not_opened": {
+            "text": "포지션을 열지 않았어요 · {why}"
+        },
+        "needs_auto": {
+            "text": "이 지갑은 스스로 서명할 수 없어요 · 자동 실행으로 다시 등록하세요"
+        },
+        "bad_settings": {
+            "text": "실행할 수 없어요: {why}"
+        }
+    },
+    "zh": {
+        "main_wallet": {
+            "text": "正在用你的主钱包交易你自己的 Ondo 账户",
+            "push": "正在用主钱包交易 Ondo"
+        },
+        "deposited": {
+            "text": "已向 Ondo 转入 ${amount} USDC · 约 5 分钟到账"
+        },
+        "opened_long": {
+            "text": "第 {trade} 笔交易：做多 {size} {MARKET}，价格 ${price} · 保证金 ${margin} · 强平价 ${liq}",
+            "push": "Ondo 第 {trade} 笔交易已开仓：做多 {MARKET}"
+        },
+        "opened_short": {
+            "text": "第 {trade} 笔交易：做空 {size} {MARKET}，价格 ${price} · 保证金 ${margin} · 强平价 ${liq}",
+            "push": "Ondo 第 {trade} 笔交易已开仓：做空 {MARKET}"
+        },
+        "closed_one": {
+            "text": "第 {trade} 笔交易已平仓：扣除手续费后 {pnl} · 还剩 {left} 笔",
+            "push": "Ondo 第 {trade} 笔交易已平仓：{pnl}"
+        },
+        "closed": {
+            "text": "全部 {trades} 笔交易已完成：{total} · 删除此任务即可提现"
+        },
+        "closed_main": {
+            "text": "全部 {trades} 笔交易已完成：{total} · 资金留在 Ondo"
+        },
+        "already_holding": {
+            "text": "你已在 Ondo 持有 {market} · 此任务不会与它同时交易"
+        },
+        "short": {
+            "text": "Ondo 余额 ${available}，一笔交易需要 ${need} · 删除此任务即可提现"
+        },
+        "not_opened": {
+            "text": "未开仓 · {why}"
+        },
+        "needs_auto": {
+            "text": "此钱包无法自动签名 · 请开启自动执行后重新创建"
+        },
+        "bad_settings": {
+            "text": "无法运行：{why}"
+        }
+    }
+}
+
+SEPARATOR = " · "
+PLACEHOLDER = re.compile(r"\{([A-Za-z_][A-Za-z0-9_]*)\}")
+_language = None
+#: Values that are a result: shown with their sign, "+$1.77" or "-$10.73".
+SIGNED = {"result", "pnl", "total"}
+
+
+def speaks():
+    """The language this duty speaks for good: LANGUAGE as filed (the chat's), else the owner's
+    app language, else English."""
+    asked = str(PARAMS.get("LANGUAGE") or "").strip().lower()[:2]
+    if asked in WORDS:
+        return asked
+    try:
+        me = bevo.read("/me") or {}
+        locale = str((me.get("user") or me).get("locale") or "").strip().lower()[:2]
+    except Exception:  # noqa: BLE001 - not knowing the app's language is English, never a failed run
+        locale = ""
+    return locale if locale in WORDS else "en"
+
+
+def shown(value):
+    """A number as Butler's own note templates show it: 1,234, 12.5, 0.0016."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return str(value)
+    if float(value).is_integer():
+        return format(int(value), ",")
+    places = 2 if abs(value) >= 1 else 4
+    return format(round(value, places), ",.%df" % places).rstrip("0").rstrip(".")
+
+
+def fill(template, values):
+    """`{name}` filled from `values`. A " · " part naming a value that is unknown (None or "") is
+    left out, not guessed: the way Butler fills a template."""
+    parts = []
+    for part in template.split(SEPARATOR):
+        names = PLACEHOLDER.findall(part)
+        if any(values.get(name) in (None, "") for name in names):
+            continue
+        text = PLACEHOLDER.sub(lambda m: shown(values[m.group(1)]), part).strip()
+        if text:
+            parts.append(text)
+    return SEPARATOR.join(parts)
+
+
+def worded(name, values):
+    global _language
+    if _language is None:
+        _language = speaks()
+    entry = WORDS[_language].get(name) or WORDS["en"][name]
+    values = {**PARAMS, "MARKET": MARKET, **values}
+    values.update({k: signed(v) for k, v in values.items() if k in SIGNED and isinstance(v, (int, float))})
+    return fill(entry["text"], values), fill(entry.get("push") or "", values) or None
+
+
+def tell(name, quiet=False, **values):
+    """One note to the owner, in the duty's language, with the line its lock screen shows."""
+    text, push = worded(name, values)
+    return bevo.notify(text, quiet=quiet, push=push)
+
+
+def tell_done(name, **values):
+    """The note a finished duty ends with. Its push is Butler's own "done" line, in the duty's
+    language, so these notes have none."""
+    bevo.done(worded(name, values)[0])
+
+
+def signed(number):
+    """A result with its sign, "+$1.77" or "-$10.73": no word to translate."""
+    return ("+$" if number >= 0 else "-$") + format(abs(round(number, 2)), ",.2f")
 
 SCRIPTS = str(PARAMS.get("ONDO_SCRIPTS") or "").rstrip("/")
 HELPER = SCRIPTS + "/ondo.py"
@@ -144,19 +349,19 @@ def set_up():
     if got.get("walletScope") and not bevo.state.get("scope"):
         bevo.state["scope"] = got["walletScope"]
         if got["walletScope"] == "main":
-            bevo.notify("main_wallet")
+            tell("main_wallet")
     status = got.get("status")
     if status == "ready":
         return True
     if status == "short":
-        bevo.done("short", available=got.get("availableUsd"), need=got.get("needUsd"))
+        tell_done("short", available=got.get("availableUsd"), need=got.get("needUsd"))
         return False
     if status == "deposit_failed":
-        bevo.done("not_opened", why=got.get("why") or "the deposit to Ondo failed")
+        tell_done("not_opened", why=got.get("why") or "the deposit to Ondo failed")
         return False
     if status in ("depositing", "crediting") and not bevo.state.get("deposit_told") and got.get("depositUsd"):
         bevo.state["deposit_told"] = True
-        bevo.notify("deposited", amount=got["depositUsd"], quiet=True)
+        tell("deposited", amount=got["depositUsd"], quiet=True)
     # The helper's setup steps, folded into the few lines the owner reads.
     if status in ("signing_in", "deposit_card") or (status == "withdrawal_address" and got.get("needsApproval")):
         bevo.status("approval")
@@ -194,7 +399,7 @@ def try_open():
         return
     if held.get("held"):
         # Only on the owner's main wallet: a position this duty did not open is never added to.
-        bevo.done("already_holding", market=held.get("market") or MARKET)
+        tell_done("already_holding", market=held.get("market") or MARKET)
         return
     n = int(bevo.state.get("open_try") or 0)
     pending = {"key": key_for("open", n), "at": time.time()}
@@ -207,7 +412,7 @@ def try_open():
         args += ["--stop-loss-pct", plain(STOP_LOSS)]
     answer, why = ondo(*args)
     if answer is not None and answer.get("needsApproval"):
-        bevo.done("needs_auto")
+        tell_done("needs_auto")
         return
     if answer is not None and answer.get("done"):
         take_open(answer)
@@ -238,8 +443,12 @@ def take_open(row):
     bevo.state["opened"] = {"size": filled, "price": price, "at": pending["at"], "leverage": lev}
     bevo.state.setdefault("first_at", pending["at"])
     worth = round(filled * price, 2) if price else None
-    bevo.notify("opened", size=filled, price=price, position=worth, margin=round(worth / lev, 2) if worth else None,
+    told = dict(size=filled, price=price, position=worth, margin=round(worth / lev, 2) if worth else None,
                 liq=num(position.get("liquidationPrice")), trade=trades_done() + 1)
+    if SIDE == "long":
+        tell("opened_long", **told)
+    else:
+        tell("opened_short", **told)
     bevo.status("holding", pct=0)
 
 
@@ -259,7 +468,7 @@ def check_open():
     reason = pending.get("why") or "refused"
     bevo.log("open %s placed nothing: %s" % (pending["key"], reason))
     if refusals >= OPEN_REFUSALS_LIMIT:
-        bevo.done("not_opened", why=("Ondo refused the open: " + reason)[:160])
+        tell_done("not_opened", why=("Ondo refused the open: " + reason)[:160])
         return
     bevo.status("retrying")
 
@@ -283,7 +492,7 @@ def send_close(pos):
         args += ["--size", plain(min(abs(num(pos.get("size")) or 0), float(bevo.state["opened"]["size"])))]
     answer, why = ondo(*args)
     if answer is not None and answer.get("needsApproval"):
-        bevo.done("needs_auto")
+        tell_done("needs_auto")
         return
     if answer is None:
         bevo.log("close %s: %s" % (key_for("close", n), why))
@@ -305,11 +514,11 @@ def finish_trade(pos):
     if done_so_far >= MAX_TRADES:
         bevo.state["finished"] = True
         if bevo.state.get("scope") == "main":
-            bevo.done("closed_main", size=opened["size"], pnl=pnl, fee=fee, trades=done_so_far, total=total)
+            tell_done("closed_main", size=opened["size"], pnl=pnl, fee=fee, trades=done_so_far, total=total)
         else:
-            bevo.done("closed", size=opened["size"], pnl=pnl, fee=fee, trades=done_so_far, total=total)
+            tell_done("closed", size=opened["size"], pnl=pnl, fee=fee, trades=done_so_far, total=total)
         return
-    bevo.notify("closed_one", trade=done_so_far, pnl=pnl, fee=fee, left=int(MAX_TRADES) - done_so_far)
+    tell("closed_one", trade=done_so_far, pnl=pnl, fee=fee, left=int(MAX_TRADES) - done_so_far)
     bevo.status("waiting_entry" if ENTRY != "now" else "starting")
 
 
@@ -336,7 +545,7 @@ def step():
         return
     problem = settings_problem()
     if problem:
-        bevo.done("bad_settings", why=problem)
+        tell_done("bad_settings", why=problem)
         return
     if bevo.state.get("opened"):
         watch()

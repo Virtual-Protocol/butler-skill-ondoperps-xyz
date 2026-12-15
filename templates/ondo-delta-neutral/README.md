@@ -31,6 +31,7 @@ fund Ondo (Base → Ethereum) and Hyperliquid → open Ondo, Hyperliquid follows
 | `ONDO_SIDE` | `short` (default) or `long`; Hyperliquid holds the other way |
 | `MAX_LOSS_PCT` | 3 by default: the fall in what the two accounts are worth together, fees and funding counted |
 | `RUN_DAYS` | optional: close after this many days |
+| `LANGUAGE` | `en`, `ko` or `zh`: every note's language, for good; the chat's when filed, else the owner's app language |
 
 The owner hears these before agreeing: each venue can liquidate its own side; it is leverage on
 both; and Ondo's rewards rules ban

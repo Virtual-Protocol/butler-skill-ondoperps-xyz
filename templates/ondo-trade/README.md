@@ -43,6 +43,7 @@ funding card, not on the first tick.
 | `CLOSE_AFTER_HOURS` | optional: close a trade still open after this many hours |
 | `MAX_TRADES` | how many trades in all, one at a time; 1 by default |
 | `DEPOSIT_USD` | optional; what to send into Ondo once when short; the shortfall plus 3% by default |
+| `LANGUAGE` | `en`, `ko` or `zh`: every note's language, for good; the chat's when filed, else the owner's app language |
 
 At least one way out is required: `TAKE_PROFIT_PCT`, `STOP_LOSS_PCT` or `CLOSE_AFTER_HOURS`. The
 funding card (`fundUsdc`) is at least `DEPOSIT_USD`, or `MARGIN_USD` × 1.03 when it is left out.

@@ -36,6 +36,10 @@ those rules. Anything outside them is not the duty's to do.
 File the duty with its own new wallet (`"wallet": "new"`), its funding card (`fundUsdc`,
 the owner's figure, USDC on Base) and `"autoExecute": true`. That is one owner card.
 
+Set `LANGUAGE` to this chat's (`en`, `ko`, `zh`). Each template's notes are written and reviewed in
+all three in its `duty.py`, so send no `noteTemplate`: Butler caps every duty setting at 1,024
+characters, and the hedges' notes are longer than that in one language.
+
 **Always send `"autoExecute": true` on the `duty_create` itself.** Without it every Ondo
 step, the first sign-in included, waits on a card from the owner, and it cannot be turned
 on later without one.

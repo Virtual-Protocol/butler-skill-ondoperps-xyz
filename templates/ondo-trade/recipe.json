@@ -114,6 +114,15 @@
         "type": "number",
         "minimum": 1,
         "description": "Optional: what to send into Ondo, once, when the account cannot cover a trade; the shortfall plus 3% by default. The funding card is at least this."
+      },
+      "LANGUAGE": {
+        "type": "string",
+        "enum": [
+          "en",
+          "ko",
+          "zh"
+        ],
+        "description": "The language this duty speaks for good: the language of the chat it is filed in (en, ko or zh). Unset, it speaks the owner's app language."
       }
     }
   },
@@ -129,29 +138,6 @@
     "holding": "{MARKET} at {pct}% · next check {next}",
     "closing": "Closing {MARKET} · next check {next}",
     "unclear": "Checking with Ondo · next check {next}"
-  },
-  "notes": {
-    "main_wallet": "Trading your own Ondo account from your main wallet",
-    "deposited": {
-      "text": "Sent ${amount} USDC to Ondo · lands in about 5 min",
-      "kind": "progress"
-    },
-    "opened": {
-      "text": "Trade {trade}: {SIDE} {size} {MARKET} at ${price} · ${margin} margin · liquidation ${liq}",
-      "push": "Ondo trade opened",
-      "kind": "progress"
-    },
-    "closed_one": {
-      "text": "Trade {trade} closed: ${pnl} after fees · {left} to go",
-      "kind": "progress"
-    },
-    "closed": "All {trades} trade(s) done: ${total} · delete this duty to withdraw",
-    "closed_main": "All {trades} trade(s) done: ${total} · the cash stays at Ondo",
-    "already_holding": "You already hold {market} at Ondo · this duty won't trade beside it",
-    "short": "Ondo has ${available}, a trade needs ${need} · delete this duty to withdraw",
-    "not_opened": "Nothing opened · {why}",
-    "needs_auto": "This wallet can't sign by itself · file again with auto-execute",
-    "bad_settings": "Can't run: {why}"
   },
   "supersedes": [
     "ondo-trade@1"
