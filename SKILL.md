@@ -2,7 +2,7 @@
 name: ondoperps-xyz
 description: Leveraged perps on Ondo Perps, only when the owner names Ondo (or a pre-IPO perp only Ondo has, e.g. OpenAI, Anthropic) - browse, trade, fund, withdraw. No venue named is acp trade, not this.
 version: 0.4.0
-metadata: {"butler":{"moneyMoving":true,"keywords":["ondo","ondo perps","ondoperps","ondo perpetuals","ondo markets","trade on ondo","long on ondo","short on ondo","pre-ipo perp","openai perp","anthropic perp","my ondo position","close my ondo","ondo balance","ondo account","deposit to ondo","withdraw from ondo","ondo stop loss","ondo take profit","ondo limit order","cancel my ondo order"],"requires":{"bins":["python3","cat","bevo-read","bevo-wallet","node","acp"]},"venue":{"id":"ondo-perps","precheck":["python3","scripts/venue.py","precheck"],"withdraw":["python3","scripts/venue.py","withdraw"]},"portfolio":{"script":"scripts/portfolio.py","site":"https://ondoperps.xyz","name":"Ondo Perps","chains":["evm"],"icon":"assets/icon.svg"},"templates":["ondo-trade","ondo-delta-neutral","ondo-coin-hedge"]}}
+metadata: {"butler":{"moneyMoving":true,"keywords":["ondo","ondo perps","ondoperps","ondo perpetuals","ondo markets","trade on ondo","long on ondo","short on ondo","pre-ipo perp","openai perp","anthropic perp","my ondo position","close my ondo","ondo balance","ondo account","deposit to ondo","withdraw from ondo","ondo stop loss","ondo take profit","ondo limit order","cancel my ondo order","ondo points","ondo rewards","ondo delta neutral","ondo duty"],"requires":{"bins":["python3","cat","bevo-read","bevo-wallet","node","acp"]},"venue":{"id":"ondo-perps","precheck":["python3","scripts/venue.py","precheck"],"withdraw":["python3","scripts/venue.py","withdraw"]},"portfolio":{"script":"scripts/portfolio.py","site":"https://ondoperps.xyz","name":"Ondo Perps","chains":["evm"],"icon":"assets/icon.svg"},"templates":["ondo-trade","ondo-delta-neutral","ondo-coin-hedge"]}}
 ---
 
 ## When to use
@@ -179,8 +179,17 @@ Every Ondo duty first asks: "Are you outside the U.S. and other places Ondo proh
 the duty's wallet accept Ondo's terms for you?" Only a plain yes (or an ask saying both) files
 it.
 
-Open now or at a price, close at a gain, stop or time, N times: the `ondo-trade` template
-when `recipe_search` finds it; else read `references/duty.md` first. Own new wallet and
+"What duties can I use?", Ondo points or rewards: `recipe_search` for
+Ondo's templates and offer what it finds (`duty_list` is only the owner's filed duties). Each
+template, when `recipe_search` finds it:
+
+- Open now or at a price, close at a gain, stop or time, N times: `ondo-trade`.
+- Earn Ondo's weekly USDC rewards with no price bet, BTC or ETH hedged on Hyperliquid
+  (delta-neutral): `ondo-delta-neutral`.
+- Earn the funding Ondo pays shorts and its rewards, short hedged by the coin held in the duty's
+  wallet: `ondo-coin-hedge`.
+
+Anything else, or no template found: read `references/duty.md` first. Own new wallet and
 `"autoExecute": true` (main wallet only if asked). Every Ondo template takes `LANGUAGE`: this
 chat's (`en`, `ko`, `zh`).
 

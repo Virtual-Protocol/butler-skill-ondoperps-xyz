@@ -26,6 +26,11 @@
 
 ## 0.3.0
 
+- **Every duty template is named in `SKILL.md`.** Duty usage lists `ondo-trade`,
+  `ondo-delta-neutral` and `ondo-coin-hedge` with the asks each fits, and sends "what duties can I
+  use" and rewards or points asks to `recipe_search` rather than `duty_list`. Before, only
+  `ondo-trade` was named in the body, so an ask about Ondo's rewards never found `ondo-delta-neutral`.
+  New keywords: `ondo points`, `ondo rewards`, `ondo delta neutral`, `ondo duty`.
 - **The entry adds up to Ondo's equity.** In `closeOut` and `precheck`, each position is worth its
   margin plus its unrealised profit or loss (never below 0), and `freeUsd` is the rest of Ondo's
   `marginBalance`, the margin behind resting orders included. Before, a position counted only its
