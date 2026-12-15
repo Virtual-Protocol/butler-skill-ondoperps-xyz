@@ -80,8 +80,11 @@ Run the ask's first command at once. Read a reference only when a step names it.
 
    ```sh
    python3 "${BEVO_SKILLS_DIR:-$HOME/skills}/ondoperps-xyz/scripts/ondo.py" deposit-plan --amount <USDC>
-   acp trade --token-in usdc --amount-in <amountUsd> --token-out usdc --chain-out 1 --recipient <depositAddress> --idempotency-key <KEY>:deposit
+   python3 "${BEVO_SKILLS_DIR:-$HOME/skills}/ondoperps-xyz/scripts/deposit.py" --amount-in <amountUsd> --recipient <depositAddress> --key <KEY>
    ```
+
+   `scripts/deposit.py` builds and runs the `acp trade` itself (its key is `<KEY>:deposit`): never
+   type the `acp trade` for a deposit.
 
    The bridge keeps under 1%; for an exact figure, send 1% more. Once the card is
    `confirmed` (step 10), not before: `wait-deposit --amount <amountUsd>`, then `follow_up`
