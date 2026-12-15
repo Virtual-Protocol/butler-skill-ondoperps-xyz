@@ -1,7 +1,34 @@
 # Changelog
 
-## Unreleased
+## 0.3.0
 
+- **The entry adds up to Ondo's equity.** In `closeOut` and `precheck`, each position is worth its
+  margin plus its unrealised profit or loss (never below 0), and `freeUsd` is the rest of Ondo's
+  `marginBalance`, the margin behind resting orders included. Before, a position counted only its
+  margin and `freeUsd` was the withdrawable cash less Ondo's fee, so the money view missed the
+  unrealised profit, the fee and the resting orders' margin. Ondo's fee comes on top of a withdrawal
+  and is no longer taken off. An account with no position and no more than the fee is held as dust.
+  When a loss runs past one position's margin, the positions are scaled so they never count more
+  than the equity.
+- **Every movement listed once in `moves`.** Each deposit and withdrawal is a `closeOut.moves` entry
+  (and precheck's) whose id stays the same from sent to delivered; `inTransitUsd` is the sum of those
+  not delivered. A settled one stays listed with `deliveredAt` for 30 minutes, and a deposit credited
+  before it was ever seen pending is listed that way too. A withdrawal carries `wallet`: the wallet's
+  USDC on Ethereum, read just before `/v1/withdraw`; if that read fails, nothing is sent. A deposit
+  carries the `acp trade` id when known (`ready` notes it; `wait-deposit --trade-id`), or `wallet` for
+  a duty wallet's own send. `depositTo` names the deposit address `deposit-plan` handed out.
+- **Money in transit is read before the account**, so a transfer landing between the reads is never
+  counted twice.
+- **`steps`** in `closeOut` and precheck: `cancel_orders`, `close_positions`, `withdraw`, from the
+  current reading; all `skipped` when there is nothing to do.
+- **Warnings, not refusals.** A quote whose margin and fee exceed this skill's own estimate of what is
+  available, or whose stop lies past the estimated liquidation price, now warns instead of refusing:
+  Ondo's own refusal is the gate. `open --margin` no longer refuses a stop past the estimate either.
+- **A withdrawal is never sent twice.** `withdraw` refuses a new key while another withdrawal card for
+  the wallet waits, and, unless `--another`, while a withdrawal this skill recorded or Ondo lists has
+  not landed. The refusal names the earlier key, or the amount, time and Ondo's id.
+- README "Money in transit" rewritten for `moves`; the stale note that precheck lacks the vault is gone
+  (virtuals-agent `dev` gives it the pinned vault).
 - **The duty templates can be filed again, and speak the owner's language.** `ondo-delta-neutral`
   (2,170 characters of notes) and `ondo-coin-hedge` (3,322) were over Butler's 1,024-character
   cap on a duty setting, so every `duty_create` from them was refused. Each template's notes now live

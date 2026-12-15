@@ -20,7 +20,8 @@ import test_ondo as rig  # noqa: E402
 DUTY_KEY = 0xD07
 DUTY = rig.dev.address_of(DUTY_KEY)
 PATCHED = ("_http", "_vault", "_butler", "IN_DUTY", "KEYS_PERSIST", "SCRATCH_DIR", "HOME", "LOGIN_PENDING_FILE",
-           "ADDRESS_PENDING_FILE", "MARKETS_FILE", "LOCK_FILE", "RATE_FILE", "WITHDRAWALS_FILE", "TRANSIT_FILE")
+           "ADDRESS_PENDING_FILE", "MARKETS_FILE", "LOCK_FILE", "RATE_FILE", "WITHDRAWALS_FILE", "TRANSIT_FILE",
+           "DEPOSIT_TO_FILE", "wallet_usdc")
 
 
 class Exchange(rig.FakeOndo):
@@ -37,8 +38,10 @@ class Exchange(rig.FakeOndo):
             self.calls.append((method, path, body))
             return self.depth
         if path == "/v1/wallet/deposits":
+            self.calls.append((method, path, body))
             return self.deposits
         if path == "/v1/wallet/withdrawals":
+            self.calls.append((method, path, body))
             return self.withdrawal_rows
         if path == "/v1/auth/erc-4361/address_book/complete_challenge":
             self.signer = self.mod.recover(self.mod.personal_digest(self.message), body["signature"])
@@ -57,7 +60,7 @@ class VenueTest(unittest.TestCase):
         self.addCleanup(lambda: setattr(ondo.time, "sleep", sleep))
         ondo.time.sleep = lambda s: None
         for name in ("LOGIN_PENDING_FILE", "ADDRESS_PENDING_FILE", "MARKETS_FILE", "LOCK_FILE", "RATE_FILE",
-                     "WITHDRAWALS_FILE", "TRANSIT_FILE"):
+                     "WITHDRAWALS_FILE", "TRANSIT_FILE", "DEPOSIT_TO_FILE"):
             setattr(ondo, name, os.path.join(self.tmp.name, os.path.basename(getattr(ondo, name))))
         ondo.HOME = ondo.SCRATCH_DIR = self.tmp.name
         ondo._SESSIONS.clear()
@@ -67,6 +70,7 @@ class VenueTest(unittest.TestCase):
         self.butler = rig.dev.FakeButler(ondo, DUTY_KEY)
         self.butler.auto = True
         ondo._http, ondo._vault, ondo._butler = self.fake, self.vault, self.butler
+        ondo.wallet_usdc = lambda address: ondo.Decimal("7.5")
         os.environ["BEVO_SIGNER_ADDRESS"] = DUTY
         self.addCleanup(lambda: os.environ.pop("BEVO_SIGNER_ADDRESS", None))
 
@@ -129,7 +133,7 @@ class PrecheckTest(VenueTest):
         self.resting()
         self.fake.deposits = [{"size": "40", "status": "pending"}, {"size": "10", "status": "complete"}]
         _, got = self.cli("precheck")
-        self.assertEqual((got["readable"], got["freeUsd"], got["inTransitUsd"]), (True, 249.0, 40.0))
+        self.assertEqual((got["readable"], got["freeUsd"], got["inTransitUsd"]), (True, 150.0, 40.0))
         self.assertEqual(got["positions"], [{"key": "NVDA-USD.P", "title": "NVDA-USD.P long 5", "valueUsd": 100.0,
                                              "closable": True}])
         self.assertEqual(got["orders"], [{"key": "o9", "title": "buy 2 NVDA-USD.P at 90", "reservedUsd": None}])
@@ -190,7 +194,8 @@ class CloseOutTest(VenueTest):
         self.fake.positions = [{"market": "NVDA-USD.P", "direction": "short", "netQuantity": "-5", "usedMargin": "100"}]
         self.assertEqual(venue.close_out(DUTY, venue.portfolio.session_fetch(DUTY))["positions"][0]["size"], -5.0)
         self.assertEqual(sorted(k for k in view if not k.startswith("_")),
-                         ["freeUsd", "held", "holdUntil", "inTransitUsd", "orders", "positions"])
+                         ["freeUsd", "held", "holdUntil", "inTransitUsd", "moves", "orders", "positions", "steps"])
+        self.assertEqual((got["steps"], got["moves"]), (view["steps"], view["moves"]))
 
     def test_a_book_too_far_from_fair_or_without_the_size_is_not_closable(self):
         self.account()
@@ -202,6 +207,72 @@ class CloseOutTest(VenueTest):
         self.assertEqual(self.cli("precheck")[1]["positions"][0]["closable"], False)
         self.fake.depth = {"asks": [["100", "5"]], "bids": []}
         self.assertEqual(self.cli("precheck")[1]["positions"][0]["closable"], False)
+
+    def view(self):
+        return venue.close_out(DUTY, venue.portfolio.session_fetch(DUTY))
+
+    def entry(self, view):
+        return round(view["freeUsd"] + sum(p["valueUsd"] for p in view["positions"])
+                     + sum(o["reservedUsd"] or 0 for o in view["orders"]), 2)
+
+    def test_the_entry_adds_up_to_ondo_s_equity_in_profit_in_loss_and_with_a_resting_order(self):
+        self.account()
+        cases = (("260", "10", False, 110.0, 150.0), ("230", "-20", False, 80.0, 150.0),
+                 ("250", "0", True, 100.0, 150.0), ("40", "-130", False, 0.0, 40.0))
+        for margin_balance, pnl, rest, position, free in cases:
+            self.fake.orders.clear()
+            self.fake.balance = {**self.fake.balance, "marginBalance": margin_balance, "withdrawableMargin": "1",
+                                 "availableMargin": "1"}
+            self.fake.positions = [{"market": "NVDA-USD.P", "direction": "long", "netQuantity": "5",
+                                    "usedMargin": "100", "unrealizedPnl": pnl}]
+            if rest:
+                self.resting()
+            view = self.view()
+            self.assertEqual((view["positions"][0]["valueUsd"], view["freeUsd"]), (position, free), margin_balance)
+            self.assertEqual(self.entry(view), float(margin_balance))
+            self.assertEqual(self.entry(view), venue.portfolio.to_portfolio(
+                DUTY, view["_balance"], view["_positions"], view["_orders"])["valueUsd"])
+
+    def test_a_loss_beyond_one_position_s_margin_never_counts_more_than_the_equity(self):
+        self.account()
+        self.fake.balance = {**self.fake.balance, "marginBalance": "50"}
+        self.fake.positions = [{"market": "NVDA-USD.P", "direction": "long", "netQuantity": "5", "usedMargin": "100",
+                                "unrealizedPnl": "-150"},
+                               {"market": "TSLA-USD.P", "direction": "short", "netQuantity": "-1", "usedMargin": "100",
+                                "unrealizedPnl": "0"}]
+        view = self.view()
+        self.assertEqual(([p["valueUsd"] for p in view["positions"]], view["freeUsd"]), ([0.0, 50.0], 0))
+        self.assertEqual(self.entry(view), 50.0)
+
+    def test_ondo_s_fee_is_not_taken_off_and_dust_is_held_only_with_no_position(self):
+        self.account()
+        self.cash("50")
+        self.assertEqual(self.view()["freeUsd"], 50.0)
+        self.cash("0.8")
+        view = self.view()
+        self.assertEqual((view["freeUsd"], view["held"][0]["key"], view["held"][0]["valueUsd"]), (0, "dust", 0.8))
+        self.assertEqual(view["steps"][2], {"key": "withdraw", "label": venue.STEP_LABELS["withdraw"],
+                                            "state": "skipped", "usd": 0, "reason": "below_minimum"})
+
+    def test_steps_run_in_order_and_are_all_skipped_with_nothing_to_do(self):
+        self.account()
+        view = self.view()
+        self.assertEqual([(s["key"], s["state"]) for s in view["steps"]],
+                         [("cancel_orders", "skipped"), ("close_positions", "skipped"), ("withdraw", "skipped")])
+        self.assertEqual([(s["key"], s["state"]) for s in venue._empty()["steps"]],
+                         [("cancel_orders", "skipped"), ("close_positions", "skipped"), ("withdraw", "skipped")])
+        self.cash("250")
+        self.position()
+        self.resting()
+        self.fake.depth = {"asks": [["100", "5"]], "bids": [["60", "5"]]}
+        steps = self.view()["steps"]
+        self.assertEqual([(s["key"], s["state"], s.get("count"), s.get("usd")) for s in steps],
+                         [("cancel_orders", "current", 1, None), ("close_positions", "pending", 1, None),
+                          ("withdraw", "pending", None, 150.0)])
+        self.assertEqual(steps[1]["reason"], "price_too_far")
+        self.fake.orders.clear()
+        self.fake.depth = None
+        self.assertEqual([s["state"] for s in self.view()["steps"]], ["skipped", "current", "pending"])
 
     def test_close_verdict_edges(self):
         self.assertEqual(venue.close_verdict("long", 5, 100.0, 90.0, True), (True, None))
@@ -232,6 +303,83 @@ class InTransitTest(VenueTest):
         self.fake.withdrawal_rows = [{"withdrawal_id": "w1", "size": "49", "status": "WITHDRAWAL_SUCCESS"}]
         _, got = self.cli("precheck")
         self.assertEqual((got["readable"], got["inTransitUsd"]), (True, 0.0))
+
+    def test_the_transit_is_read_before_the_account(self):
+        self.account()
+        self.cash("50")
+        self.fake.calls.clear()
+        venue.close_out(DUTY, venue.portfolio.session_fetch(DUTY))
+        paths = [p for _, p, _ in self.fake.calls]
+        self.assertLess(paths.index("/v1/wallet/withdrawals"), paths.index("/v1/perps/balance"))
+
+    def test_a_withdrawal_is_one_out_move_with_the_wallet_read_before_it_and_kept_30_minutes_once_landed(self):
+        self.account()
+        self.cash("50")
+        self.cli("withdraw", "--cash")
+        self.cash("1")
+        rec = ondo.transit_records(DUTY)[0]
+        _, got = self.cli("precheck")
+        move = got["moves"][0]
+        self.assertEqual((move["dir"], move["usd"], move["wallet"]["chainId"], move["wallet"]["token"],
+                          move["wallet"]["balance"]), ("out", 49.0, 1, ondo.USDC_ETHEREUM, 7.5))
+        self.assertNotIn("maxFeeUsd", move)
+        self.assertLessEqual(move["wallet"]["at"], move["startedAt"])
+        self.assertEqual(got["inTransitUsd"], sum(m["usd"] for m in got["moves"] if "deliveredAt" not in m))
+        fetch = venue.portfolio.session_fetch(DUTY)
+        view = venue.close_out(DUTY, fetch)
+        self.assertEqual((view["moves"], view["inTransitUsd"], view["steps"]), (got["moves"], got["inTransitUsd"], got["steps"]))
+        self.assertEqual((got["steps"][2]["state"], got["steps"][2]["usd"]), ("current", 49.0))
+        self.fake.withdrawal_rows = [{"withdrawal_id": "w1", "size": "49", "status": "WITHDRAWAL_SUCCESS", "txid": "0xabc"}]
+        landed = self.cli("precheck")[1]
+        self.assertEqual(([m["id"] for m in landed["moves"]], landed["inTransitUsd"]), ([move["id"]], 0))
+        self.assertEqual(landed["moves"][0]["txHash"], "0xabc")
+        self.assertIn("deliveredAt", landed["moves"][0])
+        ondo.transit_update(DUTY, rec["ref"], deliveredAt=time.time() - venue.DELIVERED_KEEP_S - 1)
+        self.assertEqual(self.cli("precheck")[1]["moves"], [])
+
+    def test_a_deposit_keeps_its_id_from_pending_to_delivered_and_carries_its_trade(self):
+        self.account()
+        ondo.transit_add(DUTY, "deposit", ondo.D("20"), "d1", tradeId="t-77")
+        self.fake.deposits = [{"size": "19.9", "status": "pending", "time": int(time.time() * 1000)}]
+        pending = self.cli("precheck")[1]["moves"]
+        self.assertEqual([(m["dir"], m["usd"], m["tradeId"], "deliveredAt" in m) for m in pending],
+                         [("in", 20.0, "t-77", False)])
+        self.fake.deposits[0]["status"] = "confirmed"
+        got = self.cli("precheck")[1]
+        self.assertEqual(([m["id"] for m in got["moves"]], "deliveredAt" in got["moves"][0], got["inTransitUsd"]),
+                         ([pending[0]["id"]], True, 0))
+
+    def test_a_deposit_credited_before_it_was_seen_pending_is_listed_delivered(self):
+        self.account()
+        ondo.transit_add(DUTY, "deposit", ondo.D("20"), "d1")
+        self.fake.deposits = [{"size": "20", "status": "confirmed", "time": int(time.time() * 1000), "txid": "0xd"}]
+        got = self.cli("precheck")[1]
+        self.assertEqual([(m["dir"], m["usd"], m["txHash"], "deliveredAt" in m) for m in got["moves"]],
+                         [("in", 20.0, "0xd", True)])
+        self.assertEqual(got["inTransitUsd"], 0)
+        self.fake.deposits.append({"size": "5", "status": "confirmed", "time": int(time.time() * 1000), "txid": "0xe"})
+        self.assertEqual(len(self.cli("precheck")[1]["moves"]), 2)
+        self.fake.deposits[1]["time"] = int((time.time() - 3600) * 1000)
+        self.assertEqual(len(self.cli("precheck")[1]["moves"]), 1)
+
+    def test_a_duty_wallet_s_own_send_carries_the_wallet_read_before_it(self):
+        self.account()
+        wallet = {"walletId": "w1", "readAt": time.time() - 5,
+                  "balances": [{"symbol": "USDC", "chainId": 1, "amount": "12.345678"}]}
+        ondo.transit_add(DUTY, "deposit", ondo.D("10"), "d1",
+                         wallet={"balance": float(ondo._usdc_held(wallet, 1)), "at": wallet["readAt"]})
+        move = self.cli("precheck")[1]["moves"][0]
+        self.assertEqual((move["dir"], move["wallet"]["balance"], move["wallet"]["chainId"]), ("in", 12.345678, 1))
+        self.assertNotIn("tradeId", move)
+
+    def test_the_deposit_address_is_given_once_planned(self):
+        self.account()
+        self.assertNotIn("depositTo", self.cli("precheck")[1])
+        ondo._note_deposit_to(DUTY, 1, "0x" + "ab" * 20)
+        ondo._note_deposit_to(DUTY, 1, "0x" + "ab" * 20)
+        got = self.cli("precheck")[1]
+        self.assertEqual(got["depositTo"], [{"chainId": 1, "address": "0x" + "ab" * 20}])
+        self.assertEqual(venue.close_out(DUTY, venue.portfolio.session_fetch(DUTY))["depositTo"], got["depositTo"])
 
     def test_a_rejected_withdrawal_leaves_no_record(self):
         self.account()

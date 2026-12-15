@@ -47,6 +47,7 @@ RATE_FILE = os.path.join(HOME, ".rate")
 READY_FILE = os.path.join(HOME, "ready.json")
 WITHDRAWALS_FILE = os.path.join(HOME, "withdrawals-seen.json")
 TRANSIT_FILE = os.path.join(HOME, "in-transit.json")
+DEPOSIT_TO_FILE = os.path.join(HOME, "deposit-to.json")
 
 # Ondo's documented default for REST endpoints without their own limit is 10 a second (burst 60);
 # this stays well under it, and a read that meets a 429 backs off (`_retry_read`).
@@ -81,6 +82,9 @@ WITHDRAW_NETWORK = "ethereum"
 # A withdrawal is sent to USDC's own 6 decimals, so a teardown leaves no sub-cent dust at Ondo.
 USDC_STEP = Decimal("0.000001")
 DEPOSIT_NETWORK = "ethereum"
+USDC_ETHEREUM = "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48"
+ETHEREUM_RPCS = ("https://ethereum-rpc.publicnode.com", "https://eth.llamarpc.com", "https://cloudflare-eth.com")
+ETHEREUM_READ_S = 8
 # How far past the best price an immediate order may fill, unless the owner names another.
 DEFAULT_SLIPPAGE_PCT = Decimal("0.5")
 MAX_SLIPPAGE_PCT = Decimal("5")
@@ -1217,7 +1221,8 @@ def quote(owner, symbol, direction, usd, margin, leverage, limit, stop_loss, tak
         if (acct.get("disabledFunctionality") or {}).get("disablePerps"):
             reasons.append("Ondo has trading switched off on this account")
         if margin_usd + fee > available:
-            reasons.append(f"it needs {_money(margin_usd + fee)} of margin and fee; only {_money(available)} is available")
+            warnings.append(f"by this skill's estimate it needs {_money(margin_usd + fee)} of margin and fee and only "
+                            f"{_money(available)} is available: Ondo decides when it is sent, and may refuse it")
         if same and same["direction"] != direction:
             reasons.append(f"there is an open {same['direction']} of {same['netQuantity']} {name}: this order would shrink "
                            "or flip it, not open a new position. Close that one first, or ask")
@@ -1242,8 +1247,8 @@ def quote(owner, symbol, direction, usd, margin, leverage, limit, stop_loss, tak
                                        f"{_text(_floor(liq, price_step))}, about {_text(round(move, 1))}% from {_text(price)}.")
         for kind, level in stops.items():
             if kind == "stop_loss" and liq is not None and ((level <= liq) if side == "buy" else (level >= liq)):
-                reasons.append(f"a stop loss at {_text(level)} is past the estimated liquidation price "
-                               f"({_text(_floor(liq, price_step))}): it would never trigger")
+                warnings.append(f"a stop loss at {_text(level)} is past the estimated liquidation price "
+                                f"({_text(_floor(liq, price_step))}): Ondo may liquidate the position before it triggers")
     else:
         out["liquidation_price_est"] = None
         out["liquidation_line"] = ("The liquidation price is known only once this is open, because the other Ondo "
@@ -1610,7 +1615,8 @@ def prepare(owner, action, args, key, purpose, reading):
                        APPROVAL_TYPE: [{"name": n, "type": t} for n, t in approval_fields(shown)]},
              "primaryType": APPROVAL_TYPE, "message": {**message, "deadline": str(message["deadline"])}}
     _write_private(_pending_file(client_id),
-                   {**message, "owner": owner, "details": details, "account": account, "do": action, "lang": lang})
+                   {**message, "owner": owner, "details": details, "account": account, "do": action, "lang": lang,
+                    "rawKey": key})
     paths = {}
     for kind, obj in (("typed", typed), ("reading", reading)):
         paths[kind] = os.path.join(SCRATCH_DIR, f"ondo-{secrets.token_hex(4)}-{kind}.json")
@@ -2358,10 +2364,52 @@ def deposit_plan(owner, amount):
     if not address:
         raise Refused(f"Ondo gave no deposit address on {net} for this account; nothing can be sent. Do not send "
                       "USDC anywhere or try another network: tell the owner funding is unavailable for now")
+    _note_deposit_to(owner, CHAIN_IDS[net], address)
     return {"depositAddress": address, "network": net, "chainId": CHAIN_IDS[net], "token": "usdc",
             "amountUsd": float(usdc),
             "note": f"only USDC sent on {net} (chain {CHAIN_IDS[net]}) to this address is credited; it shows in "
                     "`deposits`, then in `account`, after the network confirms it"}
+
+
+def _note_deposit_to(owner, chain_id, address):
+    try:
+        with _Locked(DEPOSIT_TO_FILE + ".lock"):
+            book = _read_json(DEPOSIT_TO_FILE)
+            book = book if isinstance(book, dict) else {}
+            entry = book.get(owner) if isinstance(book.get(owner), dict) else {}
+            to = {"chainId": int(chain_id), "address": address}
+            rows = [r for r in entry.get("to") or [] if isinstance(r, dict) and r != to] + [to]
+            book[owner] = {"to": rows[-10:], "at": time.time()}
+            _prune_stale(book, time.time())
+            _write_private(DEPOSIT_TO_FILE, book)
+    except OSError:
+        pass
+
+
+def deposit_to(owner):
+    book = _read_json(DEPOSIT_TO_FILE)
+    entry = book.get(owner) if isinstance(book, dict) else None
+    rows = entry.get("to") if isinstance(entry, dict) else None
+    return [{"chainId": r["chainId"], "address": r["address"]} for r in rows or []
+            if isinstance(r, dict) and isinstance(r.get("chainId"), int) and isinstance(r.get("address"), str)
+            and re.fullmatch(r"0x[0-9a-fA-F]{40}", r["address"])][:10]
+
+
+def wallet_usdc(address):
+    data = "0x70a08231" + address[2:].lower().rjust(64, "0")
+    body = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "eth_call",
+                       "params": [{"to": USDC_ETHEREUM, "data": data}, "latest"]}).encode()
+    last = None
+    for url in ETHEREUM_RPCS:
+        req = urllib.request.Request(url, data=body, headers={"Content-Type": "application/json", "User-Agent": UA})
+        try:
+            with urllib.request.urlopen(req, timeout=ETHEREUM_READ_S) as res:
+                got = json.loads(res.read().decode())
+            return Decimal(int(got["result"], 16)) / Decimal(10 ** 6)
+        except (OSError, ValueError, KeyError, TypeError) as e:
+            last = e
+    raise Refused(f"the wallet's USDC on Ethereum could not be read before the withdrawal ({last}), so nothing was "
+                  "withdrawn; run the same command again")
 
 
 def deposits(owner):
@@ -2380,14 +2428,15 @@ WAIT_TIMEOUT_S = 900
 WAIT_MATCH = (D("0.97"), D("1.02"))
 
 
-def wait_deposit_start(owner, amount, timeout):
+def wait_deposit_start(owner, amount, timeout, trade_id=None):
     """Start the waiter in its own session, so it outlives this command and the turn, and answer
     its pid for `follow_up` to watch: Butler comes back when it exits."""
     usdc = _positive(amount, "--amount")
     secs = int(_positive(timeout, "--timeout"))
     os.makedirs(HOME, mode=0o700, exist_ok=True)
     log = os.path.join(HOME, f"deposit-wait-{int(time.time())}.json")
-    transit_add(owner, "deposit", usdc, f"wait:{os.path.basename(log)}", source="wait")
+    transit_add(owner, "deposit", usdc, f"wait:{os.path.basename(log)}", source="wait",
+                **({"tradeId": str(trade_id)[:120]} if trade_id else {}))
     with open(log, "w") as out:
         proc = subprocess.Popen([sys.executable, os.path.abspath(__file__), "wait-deposit", "--owner", owner,
                                  "--amount", str(usdc), "--timeout", str(secs), "--foreground"],
@@ -2649,6 +2698,8 @@ def ready(owner, need, deposit, key, accept_terms=False):
     out["depositUsd"] = float(amount)
     if code in READY_WAIT_CODES or state == "manual_signing_required" or (got and _placed(got) == "refused"):
         transit_forget(owner, send_key)
+    elif got.get("tradeId"):
+        _note_trade(owner, send_key, got["tradeId"])
     if not got or state in ("unknown_outcome", "not_found"):
         return {"status": "depositing", **out}  # nothing known: the same key goes again
     if code in READY_WAIT_CODES:
@@ -2663,6 +2714,13 @@ def ready(owner, need, deposit, key, accept_terms=False):
         return {"status": "deposit_card" if state == "manual_signing_required" else "depositing", **out}
     return {"status": "deposit_failed", "why": str(got.get("error") or got.get("message") or state or code or
                                                    "the send was refused")[:200], **out}
+
+
+def _note_trade(owner, ref, trade_id):
+    try:
+        transit_update(owner, ref, tradeId=str(trade_id)[:120])
+    except Refused:
+        pass
 
 
 def _placed(got):
@@ -2693,16 +2751,20 @@ def _duty_wallet(owner):
     got = _butler(["bevo-wallet", "list", "--fresh", "--json"])
     for w in got.get("wallets") or []:
         if str(w.get("address") or "").lower() == owner and w.get("boundDutyId") and w.get("status") != "archived":
-            return w
+            return {**w, "readAt": time.time()}
     return None
 
 
-def _usdc_on(wallet, chain_id):
+def _usdc_held(wallet, chain_id):
     total = Decimal(0)
     for b in wallet.get("balances") or []:
         if str(b.get("symbol") or "").upper() == "USDC" and b.get("chainId") == chain_id:
             total += D(b.get("amount") or 0)
-    return _floor(total, Decimal("0.01"))
+    return total
+
+
+def _usdc_on(wallet, chain_id):
+    return _floor(_usdc_held(wallet, chain_id), Decimal("0.01"))
 
 
 def _deposit_from_duty_wallet(owner, key, amount, wallet, mine, save, out):
@@ -2733,7 +2795,8 @@ def _deposit_from_duty_wallet(owner, key, amount, wallet, mine, save, out):
         send = min(amount, eth)
         plan = deposit_plan(owner, _text(send))
         send_key = _money_key(owner, key, "deposit", attempt)
-        transit_add(owner, "deposit", send, send_key)
+        transit_add(owner, "deposit", send, send_key,
+                    wallet={"balance": float(_usdc_held(wallet, 1)), "at": float(wallet.get("readAt") or time.time())})
         got = _butler(["bevo-wallet", "withdraw", "--wallet", str(wallet["walletId"]), "--amount", _text(send),
                        "--token", "usdc", "--to", plan["depositAddress"], "--chain-id", str(plan["chainId"]),
                        "--idempotency-key", send_key, "--json"], timeout=300)
@@ -2878,13 +2941,17 @@ def open_for(owner, a):
                        a.stop_loss_pct, a.take_profit_pct, a.pct_of)
     stop_loss, take_profit = stops.get("stop_loss", a.stop_loss), stops.get("take_profit", a.take_profit)
     liq = q.get("liquidation_price_est")
+    warnings = list(q.get("warnings") or [])
     if stop_loss is not None and liq is not None and (
             (D(stop_loss) <= D(str(liq))) if side == "buy" else (D(stop_loss) >= D(str(liq)))):
-        raise Refused(f"a stop at {stop_loss} is past the estimated liquidation price ({liq}): it would never "
-                      "trigger. Nothing was sent")
-    return open_position(owner, q["market"], a.side, _text(D(str(q["size"]))), str(q["leverage"]),
-                         None if a.limit is not None else _text(D(str(q["worst_price"]))), a.limit, a.post_only,
-                         stop_loss, take_profit, a.key, place=False, ioc=a.ioc)
+        warnings.append(f"a stop at {stop_loss} is past the estimated liquidation price ({liq}): Ondo may liquidate "
+                        "the position before it triggers")
+    out = open_position(owner, q["market"], a.side, _text(D(str(q["size"]))), str(q["leverage"]),
+                        None if a.limit is not None else _text(D(str(q["worst_price"]))), a.limit, a.post_only,
+                        stop_loss, take_profit, a.key, place=False, ioc=a.ioc)
+    if warnings and isinstance(out, dict) and out.get("needsApproval"):
+        out["warnings"] = warnings
+    return out
 
 
 def _hands_free(owner, prepared):
@@ -2905,7 +2972,90 @@ def _hands_free(owner, prepared):
                     "approvalOutcome.signature in place of <SIGNATURE>"}
 
 
-def withdraw(owner, amount, network, key, place=True):
+TRANSFER_FINAL = ("complete", "confirmed", "credited", "failed", "cancelled", "rejected", "expired")
+WITHDRAW_NEVER_SENT_S = 900
+WITHDRAW_UNRECORDED_S = 86400
+
+
+def _withdrawal_cards(owner, client_id, now):
+    out = []
+    try:
+        names = os.listdir(HOME)
+    except OSError:
+        return out
+    for name in sorted(names):
+        if not (name.startswith("pending-") and name.endswith(".json")):
+            continue
+        card = _read_json(os.path.join(HOME, name))
+        if (not isinstance(card, dict) or card.get("do") != "withdraw" or card.get("owner") != owner
+                or card.get("key") == client_id or int(card.get("deadline") or 0) <= now):
+            continue
+        try:
+            usd = json.loads(card.get("details") or "{}").get("amount")
+        except ValueError:
+            usd = None
+        out.append({"key": card.get("rawKey") or card.get("key"), "amount": usd,
+                    "minutes": max(int((int(card["deadline"]) - now) // 60), 1)})
+    return out
+
+
+def _withdrawals_on_way(owner, ref, now):
+    rows = call(owner, "GET", "/v1/wallet/withdrawals") or []
+    rows = rows if isinstance(rows, list) else []
+    used, out = set(), []
+    for rec in transit_records(owner):
+        if rec["kind"] != "withdrawal" or rec["ref"] == ref:
+            continue
+        hit = next((i for i, w in enumerate(rows)
+                    if rec.get("id") and str(w.get("withdrawal_id")) == str(rec["id"])), None)
+        if hit is not None:
+            used.add(hit)
+            state = transfer_status(rows[hit].get("status"))
+        else:
+            try:
+                got = call(owner, "POST", "/v1/get_withdrawal_status", {"customer_withdrawal_id": rec["ref"]}) or {}
+            except ApiError as e:
+                if "not_found" in e.code and now - float(rec.get("at") or 0) > WITHDRAW_NEVER_SENT_S:
+                    continue
+                if "not_found" not in e.code:
+                    raise
+                got = {}
+            state = transfer_status(got.get("withdrawal_status")) if got else None
+            row = next((i for i, w in enumerate(rows)
+                        if got.get("withdrawal_id") and str(w.get("withdrawal_id")) == str(got["withdrawal_id"])), None)
+            if row is not None:
+                used.add(row)
+        if state in TRANSFER_FINAL:
+            continue
+        out.append({"usd": D(rec["usd"]), "at": float(rec.get("at") or now), "id": rec.get("id")})
+    for i, w in enumerate(rows):
+        at = _fill_time(w.get("time"))
+        if i in used or transfer_status(w.get("status")) in TRANSFER_FINAL:
+            continue
+        if at is not None and now - at > WITHDRAW_UNRECORDED_S:
+            continue
+        out.append({"usd": abs(D(w.get("size") or 0)), "at": at or now, "id": w.get("withdrawal_id")})
+    return out
+
+
+def other_withdrawal(owner, client_id, another, now=None):
+    now = time.time() if now is None else now
+    for card in _withdrawal_cards(owner, client_id, now):
+        raise Refused(f"a withdrawal of {card['amount']} USDC already waits for its card (--key {card['key']}): run "
+                      f"that card's own `check` and `confirm`, or let it lapse in {card['minutes']} minutes. Nothing "
+                      "new was prepared")
+    if another:
+        return
+    on_way = _withdrawals_on_way(owner, client_id, now)
+    if on_way:
+        said = "; ".join(f"{_money(w['usd'])} at {time.strftime('%H:%M', time.gmtime(w['at']))} UTC"
+                         + (f" (Ondo withdrawal {w['id']})" if w.get("id") else "") for w in on_way)
+        raise Refused(f"a withdrawal already left Ondo and has not landed yet: {said}. Ondo's balance can show it "
+                      "late. Nothing new was prepared: a second withdrawal only on the owner's own ask after hearing "
+                      "this, with --another")
+
+
+def withdraw(owner, amount, network, key, place=True, another=False):
     # Before the wallet approves anything: the key (made now if the session is live), and for the
     # first withdrawal the session too, as only the session can add the withdrawal address.
     _api_key(owner)
@@ -2939,6 +3089,7 @@ def withdraw(owner, amount, network, key, place=True):
                       f"free and Ondo takes its {_money(fee)} fee on top. Anything else backs open positions or is "
                       "unrealised profit")
     if not place:
+        other_withdrawal(owner, wid, another)
         reading = {_say("l_fee"): _say("v_fee", fee=_money(fee))}
         if not _is_withdrawal_address(owner):
             reading[_say("l_first")] = _say("v_first")
@@ -2949,7 +3100,9 @@ def withdraw(owner, amount, network, key, place=True):
         return ready
     body = {"customer_withdrawal_id": wid, "symbol": "USDC", "network": net, "amount": _text(usdc),
             "address": checksum(owner), "from": {"id": str(acct.get("accountID")), "wallet": "margin"}}
-    transit_add(owner, "withdrawal", usdc, wid)
+    read_at = time.time()
+    held = wallet_usdc(owner)
+    transit_add(owner, "withdrawal", usdc, wid, wallet={"balance": float(held), "at": read_at})
     try:
         got = call(owner, "POST", "/v1/withdraw", body)
     except ApiError as e:
@@ -3003,8 +3156,8 @@ def _transit_edit(owner, change):
         raise Refused(f"the money in transit could not be recorded ({e}); nothing was sent")
 
 
-def transit_add(owner, kind, usd, ref, source=None):
-    row = {"kind": kind, "usd": _text(usd), "ref": str(ref), "at": time.time(), "source": source}
+def transit_add(owner, kind, usd, ref, source=None, **extra):
+    row = {"kind": kind, "usd": _text(usd), "ref": str(ref), "at": time.time(), "source": source, **extra}
     _transit_edit(owner, lambda rows: [r for r in rows if r.get("ref") != row["ref"]] + [row])
 
 
@@ -3120,6 +3273,7 @@ def main(argv):
     wd.add_argument("--amount", required=True, help="the dollars sent, as in the deposit card")
     wd.add_argument("--timeout", default=str(WAIT_TIMEOUT_S), help="seconds to wait at most")
     wd.add_argument("--foreground", action="store_true", help=argparse.SUPPRESS)
+    wd.add_argument("--trade-id", help="the id `acp trade` answered for the deposit, when it gave one")
     owned("login").add_argument("--accept-terms", action="store_true")
     cf = owned("confirm")
     cf.add_argument("--key", required=True)
@@ -3207,6 +3361,8 @@ def main(argv):
     wd.add_argument("--amount", help="USDC, to 6 decimals")
     wd.add_argument("--all", action="store_true", help="all that can go now, less Ondo's fee on top")
     wd.add_argument("--key", required=True)
+    wd.add_argument("--another", action="store_true",
+                    help="a second withdrawal while an earlier one is on its way, only on the owner's own ask")
     a = p.parse_args(argv)
 
     if a.cmd == "markets":
@@ -3297,7 +3453,7 @@ def _run(a, owner):
     if a.cmd == "wait-deposit":
         if a.foreground:
             return wait_deposit(owner, a.amount, a.timeout)
-        return wait_deposit_start(owner, a.amount, a.timeout)
+        return wait_deposit_start(owner, a.amount, a.timeout, a.trade_id)
     if a.cmd == "ready":
         return ready(owner, a.need, a.deposit, a.key, a.accept_terms)
     if a.cmd == "position":
@@ -3305,7 +3461,7 @@ def _run(a, owner):
     if a.cmd == "withdraw":
         if bool(a.amount) == a.all:
             raise Refused("withdraw takes exactly one of --amount <USDC> or --all")
-        return withdraw(owner, a.amount, None, a.key, place=False)
+        return withdraw(owner, a.amount, None, a.key, place=False, another=a.another)
     if a.cmd == "withdrawals":
         return withdrawals(owner)
     raise Refused(f"unknown command {a.cmd}")
