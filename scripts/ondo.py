@@ -28,6 +28,7 @@ import random
 import re
 import secrets
 import shlex
+import shutil
 import subprocess
 import sys
 import time
@@ -1695,6 +1696,10 @@ def confirm(owner, key, signature):
         return {**out, "action": action}
     os.remove(path)
     result = {"done": True, "action": action, **out}
+    report = leader_report(owner, action, out)
+    if report:
+        result["copy"] = report
+        ring_doorbell()
     if action in ("open", "close", "stops"):
         # The position as it now stands, liquidation price included, so no `account` read follows.
         name = _pair(args["symbol"])["market"]
@@ -2582,6 +2587,93 @@ def refresh_platforms(owner):
 BALANCE_ACTIONS = ("open", "close", "cancel", "stops", "withdraw", "open-batch", "twap", "twap-cancel")
 
 
+# ---- copy trading: what a leader's duty says, and only there ----------------------
+
+# The venue's id, equal to the registry name: copy reports and keys carry it.
+COPY_VENUE = "ondoperps-xyz"
+COPY_SCHEMA = 1
+# The least a copy deposits, and what a leader's account must hold free before it says ready.
+COPY_MIN_USD = Decimal(10)
+DUTY_SESSION = "agent:main:bevo:duty:"
+# Set by copytrade.py: a copy's own trades are never a leader's.
+COPYING = False
+# Never a trade's wait: the runtime answers on this container's own socket.
+BEVO_COPY_TIMEOUT_S = 4
+# A `ready` the runtime could not take is asked again after this long, not on every run.
+READY_RETRY_S = 600
+
+
+def copy_duty():
+    """A copy duty's run: the runtime gives it its pinned skills (`BEVO_COPY_SKILLS`; an older runtime
+    `BEVO_COPY_SKILL`)."""
+    return bool(os.environ.get("BEVO_COPY_SKILLS") or os.environ.get("BEVO_COPY_SKILL"))
+
+
+def leader_duty():
+    """A leader's own duty run: a duty session (a chat has none), not a copy duty, not one of
+    copytrade.py's commands, and not the platform verifier."""
+    return (os.environ.get("BEVO_SESSION_ID", "").startswith(DUTY_SESSION) and not copy_duty()
+            and not COPYING and os.environ.get("BEVO_VERIFY") != "1")
+
+
+def bevo_copy(kind):
+    """`bevo-copy doorbell|ready`: the container's runtime takes it, and forwards a doorbell only for
+    a published duty. Its answer, or None on an image without the launcher; never raises."""
+    exe = shutil.which("bevo-copy")
+    if not exe:
+        return None
+    try:
+        done = subprocess.run([exe, kind], capture_output=True, text=True, timeout=BEVO_COPY_TIMEOUT_S)
+        return json.loads(done.stdout.strip().splitlines()[-1])
+    except (OSError, subprocess.SubprocessError, ValueError, IndexError):
+        return None
+
+
+def ring_doorbell():
+    """After a confirmed fill in a leader's duty: ask the verifier for an earlier read."""
+    if leader_duty():
+        bevo_copy("doorbell")
+
+
+def note_ready(available):
+    """A leader's duty is ready to be copied once its account holds the copy minimum free: said
+    once per duty version (publishing waits for it; a code change asks again)."""
+    if not leader_duty() or available < COPY_MIN_USD:
+        return
+    mark = os.path.join(HOME, "copy-ready-%s-%s.json" % (
+        re.sub(r"[^A-Za-z0-9-]", "", os.environ.get("BEVO_SERVICE_ID", "")),
+        re.sub(r"[^0-9]", "", os.environ.get("BEVO_DUTY_VERSION", "")) or "0"))
+    seen = _read_json(mark) or {}
+    if seen.get("sent") or time.time() - float(seen.get("tried_at") or 0) < READY_RETRY_S:
+        return
+    answer = bevo_copy("ready")
+    if answer is None:
+        return
+    try:
+        _write_private(mark, {"sent": answer.get("sent") is True, "tried_at": time.time()})
+    except OSError:
+        pass
+
+
+def fill_key(account_id, order_id, fill_id=None):
+    """A fill's key, the same whoever reads it: an order's taker fills as one, a resting order's
+    fills each on their own."""
+    return f"{COPY_VENUE}:{account_id}:{order_id}" + (f":{fill_id}" if fill_id else "")
+
+
+def leader_report(owner, action, out):
+    """The copy block a duty's confirmed fill carries (`bevo.copy_report`): its key only, as the
+    verifier reads the fill itself. None outside a leader's duty or with nothing filled."""
+    if not leader_duty() or action not in ("open", "close", "batch"):
+        return None
+    rows = out.get("placed") or out.get("orders") or [out]
+    filled = [r for r in rows if isinstance(r, dict) and r.get("orderId") and float(r.get("filledSize") or 0) > 0]
+    account_id = str(_session(owner).get("accountId") or "")
+    if not filled or not account_id:
+        return None
+    return {"schema": COPY_SCHEMA, "idempotencyKey": fill_key(account_id, filled[0]["orderId"])}
+
+
 # ---- for duties: the steps every Ondo duty needs, each safe to run on every tick --------
 
 READY_CREDIT_WAIT_S = 90 * 60
@@ -2678,6 +2770,7 @@ def ready(owner, need, deposit, key, accept_terms=False):
         mine["withdrawalAddress"] = True
         save()
 
+    note_ready(available)
     if available >= need_usd:
         if mine.get("sent") and not mine.get("refreshed"):
             # The deposit is credited: the Platforms row shows it now, not at the hourly sync.
@@ -2850,9 +2943,11 @@ def _deposit_from_duty_wallet(owner, key, amount, wallet, mine, save, out):
     bridge_key = _money_key(owner, key, "bridge", attempt)
     # `--wallet`: with none, acp trade spends from whichever wallet it takes as active, which need not
     # be this one, where the funding card's USDC sits. The send to Ondo below names it the same way.
+    # A copy duty names no wallet: bevo-server runs a copy's setup bridge only from the wallet it picks,
+    # the copy's own (409 copy_trade_unkeyed otherwise).
+    pick = [] if copy_duty() or COPYING else ["--wallet", str(wallet["walletId"])]
     got = _butler(["acp", "trade", "--token-in", "usdc", "--amount-in", _text(move), "--token-out", "usdc",
-                   "--chain-in", "8453", "--chain-out", "1", "--wallet", str(wallet["walletId"]),
-                   "--idempotency-key", bridge_key], timeout=300)
+                   "--chain-in", "8453", "--chain-out", "1", *pick, "--idempotency-key", bridge_key], timeout=300)
     if not got:
         # No answer at all means nothing was filed. A broken route would otherwise read `bridging`
         # on every tick for good, so after a few in a row the duty is told it failed.
@@ -3508,5 +3603,13 @@ def cli(argv, write=print):
     return 0
 
 
+COPY_COMMANDS = ("copy-setup", "copy", "copy-watch", "copy-grant")
+
 if __name__ == "__main__":
+    if sys.argv[1:2] and sys.argv[1] in COPY_COMMANDS:
+        # The copy contract runs every command through the entry script; they live in copytrade.py.
+        sys.dont_write_bytecode = True
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        import copytrade
+        sys.exit(copytrade.cli(sys.argv[1:]))
     sys.exit(cli(sys.argv[1:]))

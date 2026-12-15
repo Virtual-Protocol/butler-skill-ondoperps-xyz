@@ -225,3 +225,8 @@ When the owner deletes a duty, Butler closes its Ondo account out by itself the 
 (`references/helper.md`): never run that yourself, and touch nothing in the account while
 it is closing out. What reaches the duty's wallet goes back to the owner's main wallet
 with the delete, so step 4 is only for a duty that ends its own job.
+
+## Copy trading
+
+A published duty that trades through this skill can be copied; the platform runs the copy commands
+(`scripts/copytrade.py`, through `scripts/ondo.py`), never a chat: `references/copy.md`.

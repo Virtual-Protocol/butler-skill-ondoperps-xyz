@@ -1,5 +1,6 @@
 """`scripts/venue.py`: what a duty wallet holds at Ondo, and closing it out."""
 import contextlib
+import hashlib
 import io
 import json
 import os
@@ -123,7 +124,7 @@ class SolanaWalletTest(VenueTest):
 class PrecheckTest(VenueTest):
     def test_a_wallet_with_no_ondo_account_is_readable_and_empty(self):
         code, got = self.cli("precheck")
-        self.assertEqual((code, got["venue"], self.empty(got)), (0, "ondo-perps", True))
+        self.assertEqual((code, got["venue"], self.empty(got)), (0, "ondoperps-xyz", True))
         self.assertEqual(self.fake.calls, [])
 
     def test_it_lists_what_the_account_holds_and_changes_nothing(self):
@@ -523,7 +524,7 @@ class WithdrawTest(VenueTest):
         self.position()
         self.resting()
         code, got = self.cli("withdraw", "--all")
-        self.assertEqual((code, got["venue"], got["mode"], got["kept"]), (0, "ondo-perps", "all", []))
+        self.assertEqual((code, got["venue"], got["mode"], got["kept"]), (0, "ondoperps-xyz", "all", []))
         self.assertEqual(self.fake.orders["rest"]["status"], "canceled")
         close = next(b for _, p, b in self.fake.calls if p == "/v1/perps/orders" and b)
         self.assertEqual((close["side"], close["size"], close["reduceOnly"]), ("sell", "5", True))
@@ -639,7 +640,9 @@ class IdempotencyKeyTest(VenueTest):
         self.assertEqual(self.keyed("--all", key="a" * 96)[0], 0)
 
     def label(self, part, n):
-        return ondo._client_id(f"{self.KEY}-{part}-{n}")
+        # A copy Stop's labels start with the exit label bevo-server sanctions: `cp-` + sha256(key)[:20].
+        base = "cp-" + hashlib.sha256(self.KEY.encode()).hexdigest()[:20]
+        return ondo._client_id(f"{base}-{part}-{n}")
 
     def closes(self):
         return [b for _, p, b in self.fake.calls if p == "/v1/perps/orders" and b]
@@ -658,7 +661,8 @@ class IdempotencyKeyTest(VenueTest):
         self.assertEqual(self.closes()[0]["clientOrderId"], self.label("NVDA-USD.P", 1))
         sent = self.fake.posts("/v1/withdraw")[0][2]
         self.assertEqual(sent["customer_withdrawal_id"], self.label("withdraw", 1))
-        self.assertEqual(venue._label(self.KEY, 1, "cancel"), f"{self.KEY}-cancel-1")
+        self.assertEqual(ondo._client_id(venue._label(self.KEY, 1, "cancel")), self.label("cancel", 1))
+        self.assertEqual(venue._label("dutydelete:9", 1, "cancel"), "dutydelete:9-cancel-1")
         self.assertEqual(venue._label(None, 7, "cancel"), "teardown-7-cancel")
         self.assertEqual((got["empty"], got["withdrawalSent"]), (True, 249.0))
 

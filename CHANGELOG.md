@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.5.0
+
+Copy trading (`metadata.butler.copy`, `references/copy.md`). The platform's flag keeps it off
+until it is turned on there.
+
+- A leader's duty: a confirmed fill carries a `copy` report and rings `bevo-copy doorbell`.
+  `ready` says `bevo-copy ready` once per duty version with $10 free. Neither runs in a chat,
+  a copy or the verifier, and an image without `bevo-copy` is skipped silently.
+- A copy: `copy-setup` signs in, adds the withdrawal address and deposits, one step per run, under
+  a budget. `copy` places one IOC order on the API key with no card, sized from the action's
+  fraction at the leader's leverage, and keeps its price within 1% of the leader's fill and of
+  Ondo's mid price.
+- The verifier: `copy-watch` reads the account and its fills on a read-only key, and `copy-grant`
+  makes that key: no scopes, so it reads and can do nothing else.
+- `venue.py withdraw` under a copy Stop's key (`copyexit:<stopId>`) labels its orders with the label
+  bevo-server sanctions the exit by, and run with the key alone (an older copy program) answers
+  `ok` and `holdUntil: null` too.
+- The venue id is now `ondoperps-xyz`, the registry name, as a copyable skill's must be.
+- A copy duty (`BEVO_COPY_SKILLS`, or an older runtime's `BEVO_COPY_SKILL`) never rings as a leader, and its
+  setup bridge names no wallet: bevo-server runs it only from the wallet it picks, the copy's own.
+
 ## 0.4.0
 
 - **Teardown under an idempotency key.** `venue.py withdraw` takes `--idempotency-key <key>`
