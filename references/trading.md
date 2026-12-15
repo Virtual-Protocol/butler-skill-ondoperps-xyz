@@ -74,7 +74,8 @@ Either way a stop is a market order sent when the **mark price** reaches the tri
 - When one of the pair triggers, the other is cancelled.
 - If liquidity is short, Ondo closes what it safely can and cancels the stop; part of
   the position can stay open with no stop on it. After any trigger, read `account`.
-- A stop past the liquidation price never triggers; the quote refuses one.
+- A stop past the estimated liquidation price may never trigger; the quote warns about one
+  (Ondo's own refusal is the gate). Say the warning.
 
 Say the dollar figure: *"With the stop at $140 you lose about $23 if it closes exactly
 there."* (`loss_at_stop_usd`).
