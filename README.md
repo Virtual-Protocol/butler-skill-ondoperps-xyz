@@ -161,6 +161,20 @@ unless `--another` is given, while a withdrawal this skill recorded or Ondo list
 refusal names the earlier key, or the amount, time and Ondo's id. `--another` is only for the owner's
 own ask after hearing this.
 
+**Teardown under a key.** `venue.py withdraw` takes `--idempotency-key <key>` (1 to 96 letters, digits,
+`:`, `_` or `-`; anything else is refused). Under a key every label comes from it: the cancel
+`<key>-cancel`, each close `<key>-<market>` (its Ondo `clientOrderId`) and the withdrawal
+`<key>-withdraw` (its `customer_withdrawal_id`); a key too long for Ondo's 64 characters is replaced by
+the first 24 hex digits of its SHA-256 before the suffix. A second run under the same key finds the
+earlier close or withdrawal at Ondo and never places it again: a close already placed leaves the
+position `kept` (`price_too_far`), and cash that arrived after the key's withdrawal stays `kept`
+(`refused`). Without a key the labels are `teardown-<unix seconds>-...`, as before. Every answer carries
+`empty` (true only when nothing is `pending` and nothing is `kept` but dust under Ondo's fee, which
+stays a `below_minimum` row) and `withdrawalSent`: under a key, the USD of the key's withdrawal,
+from the record above or else Ondo's withdrawal list, whichever run sent it; without one, what this run
+sent. A withdrawal Ondo accepted without a hash yet is `pending`, so that run is not `empty`; the next
+run under the key is. It never carries `holdUntil`.
+
 **Open question for a working teardown:** once a duty stops, nothing can save a renewed session (the
 pinned vault is read-only). After Ondo's session runs out, about a day, `precheck` reads on the
 trade-only key. Whether that key may read `/v1/account` and the deposit and withdrawal lists is not
@@ -204,6 +218,12 @@ export DEV_SIGNER_VAULT="$PWD/tests/.vault.json"
 overrides `BEVO_SIGNER` for `session.mjs` where the container sets its own (the eval rig).
 The wallet's own signatures still need a Butler (`bevo-wallet`, `acp`); `test_ondo.py`
 fakes those.
+
+## Notices
+
+None. Every Ondo event a notice could carry (a fill, a stop, a liquidation, a withdrawal landing) is
+either the answer to the owner's own ask or read by the duty that placed the position, so
+`portfolio.py` emits no `notices`.
 
 ## What has and has not been run against Ondo
 

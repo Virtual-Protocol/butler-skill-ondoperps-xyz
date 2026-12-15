@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.4.0
+
+- **Teardown under an idempotency key.** `venue.py withdraw` takes `--idempotency-key <key>`
+  (`^[A-Za-z0-9:_-]{1,96}$`, refused otherwise). Its labels come from the key (`<key>-cancel`,
+  `<key>-<market>`, `<key>-withdraw`), so a second run under the same key never places a close or a
+  withdrawal again. Without a key nothing changes.
+- **`empty` and `withdrawalSent` on every withdraw answer.** `empty` is true only when nothing is
+  pending and nothing is kept but dust under Ondo's fee; `withdrawalSent` is the USD the key's
+  withdrawal sent, across runs, or this run's alone without a key. Never `holdUntil`.
+- **The Platforms row adds up.** A position's `valueUsd` is its share of the equity (margin plus
+  unrealised profit or loss, scaled as `closeOut` does), not its notional, which moved into `details`.
+  The full read adds `summary` lines `cash`, `maintenance_margin`, `margin_used` and `available`, so
+  `valueUsd` = cash + positions and agrees with `closeOut`.
+- **A withdrawal status Ondo cannot answer makes the venue unreadable**, instead of counting the
+  withdrawal as still moving. Only `not_found` is read as "not sent yet".
+- README `## Notices`: none; SKILL.md says the skill emits no notices.
+
 ## 0.3.0
 
 - **The entry adds up to Ondo's equity.** In `closeOut` and `precheck`, each position is worth its
