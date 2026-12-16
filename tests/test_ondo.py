@@ -65,6 +65,7 @@ class FakeOndo:
         self.address_book = []
         self.challenge_host = mod.APP_HOST
         self.challenge_address = None
+        self.challenge_expiration = None
         self.book_challenge = None
         self.reduce_only_refuses_ioc = False
         self.signer = None
@@ -135,7 +136,8 @@ class FakeOndo:
             address = self.challenge_address or body["walletAddress"]
             self.message = (f"{self.challenge_host} wants you to sign in with your Ethereum account:\n{address}\n\n"
                             f"Access your Ondo Perps trading account.\n\nURI: https://{self.challenge_host}\n"
-                            "Version: 1\nChain ID: 1\nNonce: abc\nIssued At: 2026-11-19T10:20:39Z")
+                            "Version: 1\nChain ID: 1\nNonce: abc\nIssued At: 2026-11-19T10:20:39Z"
+                            + (f"\nExpiration Time: {self.challenge_expiration}" if self.challenge_expiration else ""))
             return {"id": "ch1", "message": self.message}
         if path == "/v1/auth/erc-4361/login/complete_challenge":
             self.signer = mod.recover(mod.personal_digest(self.message), body["signature"])
@@ -357,6 +359,32 @@ class LoginTest(OndoTest):
         self.assertEqual(again["done"], False)
         self.assertNotEqual(again["key"], waiting["key"])
         self.assertEqual(len(self.fake.posts(self.LOGIN + "get_challenge")), 2)
+
+    def test_a_card_signed_after_five_minutes_while_ondos_message_is_still_good_finishes_the_login(self):
+        self.fake.challenge_expiration = iso(-330)
+        waiting = self.ondo.login(OWNER, True)
+        self.butler.approve(waiting)
+        real = self.ondo.time.time
+        self.ondo.time.time = lambda: real() + 300
+        out = self.ondo.login(OWNER, True)
+        self.assertEqual(out["done"], True)
+        self.assertEqual(self.fake.signer, OWNER)
+        self.assertEqual(len(self.fake.posts(self.LOGIN + "get_challenge")), 1)
+        self.assertEqual(len(self.fake.posts(self.LOGIN + "complete_challenge")), 1)
+        self.assertEqual(list(self.butler.cards), [waiting["key"]])
+        self.assertFalse(os.path.exists(self.ondo.LOGIN_PENDING_FILE))
+
+    def test_a_card_signed_after_ondos_message_expired_starts_again(self):
+        self.fake.challenge_expiration = iso(-290)
+        waiting = self.ondo.login(OWNER, True)
+        self.butler.approve(waiting)
+        real = self.ondo.time.time
+        self.ondo.time.time = lambda: real() + 300
+        again = self.ondo.login(OWNER, True)
+        self.assertEqual(again["done"], False)
+        self.assertNotEqual(again["key"], waiting["key"])
+        self.assertEqual(len(self.fake.posts(self.LOGIN + "get_challenge")), 2)
+        self.assertEqual(self.fake.posts(self.LOGIN + "complete_challenge"), [])
 
     def test_a_rejected_card_or_another_wallets_signature_signs_nobody_in(self):
         waiting = self.ondo.login(OWNER, True)

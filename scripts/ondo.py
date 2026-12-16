@@ -19,6 +19,7 @@ Exit 0: done, one JSON object on stdout. Exit 1: refused or unreachable, one lin
 """
 
 import argparse
+import datetime
 import fcntl
 import hashlib
 import hmac
@@ -70,6 +71,7 @@ KEYS_PERSIST = True
 TRANSFER_SCOPES = ["trade", "transfer"]
 # Ondo's sign-in challenge is good for five minutes; a card approved later needs a new one.
 CHALLENGE_TTL = 270
+EXPIRY_MARGIN = 15
 # Ondo signs every wallet in on Ethereum mainnet, whichever chain the money moves on.
 LOGIN_CHAIN = "1"
 TERMS_VERSION = 1
@@ -666,6 +668,19 @@ def _challenge(owner):
     return {"id": ch["id"], "message": message, "at": time.time()}
 
 
+def _expires_in(message):
+    for line in message.split("\n"):
+        if line.startswith("Expiration Time: "):
+            try:
+                at = datetime.datetime.fromisoformat(line[len("Expiration Time: "):].strip().replace("Z", "+00:00"))
+            except ValueError:
+                return None
+            if at.tzinfo is None:
+                return None
+            return at.timestamp() - time.time()
+    return None
+
+
 def login(owner, accept_terms):
     """Sign the wallet in to Ondo. The wallet signs Ondo's sign-in: on a card the owner
     approves (run again after they do), or at once in a duty whose wallet signs by itself."""
@@ -675,6 +690,11 @@ def login(owner, accept_terms):
                       "Privacy Policy: ask the owner, then run `login --accept-terms`")
     pending = _read_json(LOGIN_PENDING_FILE)
     fresh = not pending or pending.get("owner") != owner or time.time() - pending["at"] > CHALLENGE_TTL
+    if fresh and pending and pending.get("owner") == owner and (_expires_in(pending["message"]) or 0) > EXPIRY_MARGIN:
+        try:
+            fresh = not _outcome(pending["key"])
+        except Refused:
+            pass
     if fresh:
         ch = _challenge(owner)
         pending = {**ch, "owner": owner, "key": f"ondo-login-{secrets.token_hex(6)}", "file": _message_file(ch["message"])}
