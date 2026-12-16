@@ -2,7 +2,7 @@ Holds BTC or ETH price-neutral from the duty's own wallet: a short on Ondo Perps
 of the coin itself in the wallet, so the price cancels out. What is left is the funding Ondo's shorts
 receive each hour and Ondo's weekly rewards, both paid in USDC into the Ondo account. It needs the
 `ondoperps-xyz` skill installed: it runs that skill's helper from `ONDO_SCRIPTS`. It is filed with a
-new wallet (`"wallet": "new"`), `"autoExecute": true` and a funding card of at least 2.1 ×
+new wallet (`"wallet": "new"`), `"autoExecute": true` and a funding card of at least 2.2 ×
 `MARGIN_USD`. It is the owner's only card.
 
 - **Setup.** Starts the moment the funding card is approved. The helper's `ready` signs in to Ondo

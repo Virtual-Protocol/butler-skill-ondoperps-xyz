@@ -30,6 +30,9 @@
     "ch:<duty>:<open|close>:<n>",
     "order:<duty>:coin:<n>:<attempt>"
   ],
+  "startAmount": [
+    { "setting": "MARGIN_USD", "times": 2.2 }
+  ],
   "params": {
     "type": "object",
     "additionalProperties": false,
@@ -54,7 +57,7 @@
       "MARGIN_USD": {
         "type": "number",
         "minimum": 50,
-        "description": "The owner's own dollars behind the Ondo short, which is opened at 1x: this is also the position's size and the dollars of the coin bought. The funding card is at least 2.1 times this."
+        "description": "The owner's own dollars behind the Ondo short, which is opened at 1x: this is also the position's size and the dollars of the coin bought. The funding card is at least 2.2 times this."
       },
       "MAX_LOSS_PCT": {
         "type": "number",
