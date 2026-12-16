@@ -6,7 +6,7 @@ indices, commodities, FX, pre-IPO and crypto perpetuals), with funding, stops, c
 and withdrawing. This README is for the people maintaining the repo. A butler receives
 `SKILL.md`, `references/**/*.md`, `scripts/**/*.py` and `scripts/**/*.mjs`.
 
-- **Version:** 0.1.0 (`SKILL.md`). What changed in each release: `CHANGELOG.md`.
+- **Version:** 0.5.0 (`SKILL.md`). What changed in each release: `CHANGELOG.md`.
 - **Registry name:** `ondoperps-xyz`. Not listed in the hub's `skills.json` yet.
 
 ## Where things live

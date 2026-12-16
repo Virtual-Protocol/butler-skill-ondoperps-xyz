@@ -82,7 +82,7 @@ WORDS = {
             "text": "The money did not reach Ondo · {why} · nothing was opened · delete this duty to bring the money home"
         },
         "wallet_short": {
-            "text": "The wallet holds ${have} after funding Ondo and the coin needs ${need} · nothing was opened · delete this duty to bring the money home, and file it with a funding card of at least 2.1 times the margin"
+            "text": "The wallet holds ${have} after funding Ondo and the coin needs ${need} · nothing was opened · delete this duty to bring the money home, and file it with a funding card of at least 2.2 times the margin"
         },
         "own_wallet": {
             "text": "This hedge runs only from a wallet of its own that signs by itself, never your main wallet or with a card each step: it could not keep the short and the coin in step · file it again with a new wallet and auto-execute"
@@ -136,7 +136,7 @@ WORDS = {
             "text": "돈이 Ondo에 도착하지 않았어요 · {why} · 아무것도 열지 않았어요 · 돈을 돌려받으려면 이 임무를 삭제하세요"
         },
         "wallet_short": {
-            "text": "Ondo에 입금한 뒤 지갑 잔액은 ${have}이고 코인을 사려면 ${need} 필요해요 · 아무것도 열지 않았어요 · 돈을 돌려받으려면 이 임무를 삭제하고, 증거금의 2.1배 이상을 넣는 자금 카드로 다시 등록하세요"
+            "text": "Ondo에 입금한 뒤 지갑 잔액은 ${have}이고 코인을 사려면 ${need} 필요해요 · 아무것도 열지 않았어요 · 돈을 돌려받으려면 이 임무를 삭제하고, 증거금의 2.2배 이상을 넣는 자금 카드로 다시 등록하세요"
         },
         "own_wallet": {
             "text": "이 헤지는 스스로 서명하는 전용 지갑에서만 실행돼요. 메인 지갑이나 단계마다 카드를 받는 방식으로는 숏과 코인을 맞춰 유지할 수 없어요 · 새 지갑과 자동 실행으로 다시 등록하세요"
@@ -190,7 +190,7 @@ WORDS = {
             "text": "资金未到达 Ondo · {why} · 未开任何仓位 · 删除此任务即可把资金转回"
         },
         "wallet_short": {
-            "text": "向 Ondo 入金后钱包剩 ${have}，买币需要 ${need} · 未开任何仓位 · 删除此任务即可把资金转回，并用至少为保证金 2.1 倍的资金卡片重新创建"
+            "text": "向 Ondo 入金后钱包剩 ${have}，买币需要 ${need} · 未开任何仓位 · 删除此任务即可把资金转回，并用至少为保证金 2.2 倍的资金卡片重新创建"
         },
         "own_wallet": {
             "text": "此对冲只在能自动签名的独立钱包中运行，不用你的主钱包，也不能每一步都弹出卡片：否则无法让空头和币保持同步 · 请用新钱包并开启自动执行重新创建"

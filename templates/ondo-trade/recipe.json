@@ -29,6 +29,10 @@
     "ot:<duty>:open:<n>",
     "ot:<duty>:close:<n>"
   ],
+  "startAmount": [
+    { "setting": "DEPOSIT_USD" },
+    { "setting": "MARGIN_USD", "times": 1.03 }
+  ],
   "params": {
     "type": "object",
     "additionalProperties": false,
