@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.4.1
+
+- **A sign-in card signed late is still used.** When `login` runs more than 270 s after the
+  challenge, it first reads the earlier card: if the owner signed it and the `Expiration Time` in
+  Ondo's message is still more than 15 s away, the sign-in completes with that signature instead of
+  filing a new card. Only with no signature, an expired message or no readable expiry does it fetch
+  a new challenge, as before.
+
 ## 0.4.0
 
 - **Teardown under an idempotency key.** `venue.py withdraw` takes `--idempotency-key <key>`
