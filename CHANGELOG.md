@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.4.2
+
+- A duty's deposit is never sized under $2, the smallest move Butler's bridge takes. A $1.50
+  margin used to bridge $1.56 from Base to Ethereum, the bridge refused it, and `ondo-trade`
+  ended "Nothing opened" a minute after it started (staging, 2026-12-16). A duty wallet holding
+  less than $2 on Base waits for funds instead of filing a move that is refused.
+
 ## 0.4.1
 
 - **A sign-in card signed late is still used.** When `login` runs more than 270 s after the

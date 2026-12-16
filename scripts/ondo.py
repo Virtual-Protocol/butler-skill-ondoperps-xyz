@@ -2606,6 +2606,7 @@ BALANCE_ACTIONS = ("open", "close", "cancel", "stops", "withdraw", "open-batch",
 
 READY_CREDIT_WAIT_S = 90 * 60
 READY_DEPOSIT_OVER = Decimal("1.03")
+MIN_MOVE_USD = Decimal(2)
 BRIDGE_SILENT_MAX = 3
 # An acp send the wallet could not cover yet files nothing: a later try is a new key.
 READY_WAIT_CODES = ("pocket_pending", "pocket_empty", "wallet_short", "INSUFFICIENT_FUNDS")
@@ -2730,7 +2731,7 @@ def ready(owner, need, deposit, key, accept_terms=False):
         return {"status": "crediting", **out}
 
     amount = (_positive(deposit, "--deposit") if deposit is not None
-              else max(_ceil((need_usd - available) * READY_DEPOSIT_OVER, Decimal("0.01")), Decimal(1)))
+              else max(_ceil((need_usd - available) * READY_DEPOSIT_OVER, Decimal("0.01")), MIN_MOVE_USD))
     wallet = _duty_wallet(owner)
     if wallet is not None:
         return _deposit_from_duty_wallet(owner, key, amount, wallet, mine, save, out)
@@ -2864,9 +2865,9 @@ def _deposit_from_duty_wallet(owner, key, amount, wallet, mine, save, out):
     if bridge:
         return {"status": "bridging", **out}  # bridged: its USDC is still on its way to Ethereum
     base = _usdc_on(wallet, 8453)
-    if base < 1:
+    if base < MIN_MOVE_USD:
         return {"status": "waiting_funds", **out}  # the funding card's USDC has not landed yet
-    move = min(amount, base)
+    move = min(max(amount, MIN_MOVE_USD), base)
     bridge_key = _money_key(owner, key, "bridge", attempt)
     # `--wallet`: with none, acp trade spends from whichever wallet it takes as active, which need not
     # be this one, where the funding card's USDC sits. The send to Ondo below names it the same way.
