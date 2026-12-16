@@ -19,6 +19,10 @@ until it is turned on there.
   `ok` and `holdUntil: null` too.
 - A copy duty (`BEVO_COPY_SKILLS`) never rings as a leader, and its
   setup bridge names no wallet: the platform runs it only from the wallet it picks, the copy's own.
+- **Each duty template says what it needs to start.** `recipe.json` carries `startAmount`, the
+  figure the Start card proposes: `ondo-delta-neutral` and `ondo-coin-hedge` 2.2 × `MARGIN_USD`,
+  `ondo-trade` `DEPOSIT_USD`, or 1.03 × `MARGIN_USD` without it. Before, only the README said it, so
+  a card could propose less than both sides need. `ondo-coin-hedge` asked for 2.1 × before.
 
 ## 0.4.0
 

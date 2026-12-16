@@ -27,6 +27,9 @@
     "order:<duty>:fund:<attempt>",
     "order:<duty>:hedge:<n>:<attempt>"
   ],
+  "startAmount": [
+    { "setting": "MARGIN_USD", "times": 2.2 }
+  ],
   "params": {
     "type": "object",
     "additionalProperties": false,
