@@ -55,7 +55,8 @@ class ToPortfolioTest(unittest.TestCase):
     def test_the_account_maps_to_portfolio_v1(self):
         out = portfolio.to_portfolio(WALLET, BALANCE, [POSITION], ORDERS, as_of="2026-11-26T05:00:00Z")
         self.assertEqual(set(out), {"wallet", "asOf", "currency", "valueUsd", "availableUsd", "summary", "positions",
-                                    "orders"})
+                                    "orders", "chain"})
+        self.assertEqual(out["chain"], "ethereum")
         self.assertEqual((out["wallet"], out["currency"], out["valueUsd"], out["availableUsd"]),
                          (WALLET, "USD", 152.4, 101.25))
         position = out["positions"][0]
@@ -63,6 +64,7 @@ class ToPortfolioTest(unittest.TestCase):
                                                    "markPrice", "valueUsd", "pnlUsd")},
                          {"id": "NVDA-USD.P", "market": "NVDA-USD.P", "outcome": None, "side": "short", "size": 3.0,
                           "unit": "NVDA", "entryPrice": 100.0, "markPrice": 99.2, "valueUsd": 61.92, "pnlUsd": 2.4})
+        self.assertIsNone(position["openedAt"])
         self.assertEqual(position["details"], [{"label": "Position size (USD)", "value": "297.6"},
                                                {"label": "Leverage", "value": "5"},
                                                {"label": "Margin (USD)", "value": "59.52"},
@@ -131,6 +133,49 @@ class ToPortfolioTest(unittest.TestCase):
         out = portfolio.to_portfolio(WALLET, {}, [POSITION], [])
         self.assertNotIn("summary", out)
         self.assertEqual(out["positions"][0]["valueUsd"], 61.92)
+
+
+def fill(side, size, at, market="NVDA-USD.P"):
+    return {"market": market, "side": side, "size": size, "time": at}
+
+
+class OpenedTest(unittest.TestCase):
+    def test_the_fill_that_opened_the_current_position_dates_it(self):
+        fills = [fill("sell", "1", "2026-12-11T09:00:00Z"), fill("sell", "2", "2026-12-10T08:00:00.123456Z"),
+                 fill("buy", "4", "2026-12-09T07:00:00Z"), fill("sell", "4", "2026-12-08T06:00:00Z")]
+        self.assertEqual(portfolio.opened_from_fills(fills, "-3"), "2026-12-10T08:00:00.123456Z")
+
+    def test_a_long_added_to_dates_from_its_first_buy(self):
+        fills = [fill("buy", "2", "2026-12-12T00:00:00Z"), fill("buy", "1", "2026-12-11T00:00:00Z")]
+        self.assertEqual(portfolio.opened_from_fills(fills, "3"), "2026-12-11T00:00:00Z")
+
+    def test_a_flip_dates_from_the_fill_that_crossed_zero(self):
+        fills = [fill("sell", "5", "2026-12-11T00:00:00Z"), fill("buy", "3", "2026-12-10T00:00:00Z")]
+        self.assertEqual(portfolio.opened_from_fills(fills, "-2"), "2026-12-11T00:00:00Z")
+
+    def test_an_opening_fill_past_the_page_or_a_bad_row_is_unknown(self):
+        self.assertIsNone(portfolio.opened_from_fills([fill("buy", "1", "2026-12-11T00:00:00Z")], "3"))
+        self.assertIsNone(portfolio.opened_from_fills([], "3"))
+        self.assertIsNone(portfolio.opened_from_fills([fill("buy", "1", "2026-12-11T00:00:00Z")], "0"))
+        self.assertIsNone(portfolio.opened_from_fills([{"side": "buy", "size": None}], "1"))
+
+    def test_lookups_are_capped_skip_a_failed_read_and_stop_past_the_budget(self):
+        positions = [{"market": f"M{i}-USD.P", "netQuantity": "1"} for i in range(8)]
+        asked = []
+
+        def fetch(path):
+            asked.append(path)
+            if "M1-" in path:
+                raise portfolio.Failure("RATE_LIMITED", "busy")
+            market = path.split("market=")[1].split("&")[0]
+            return [fill("buy", "1", "2026-12-11T00:00:00Z", market), fill("buy", "1", "2020-01-01T00:00:00Z", "OTHER")]
+        got = portfolio.get_opened(fetch, positions)
+        self.assertEqual(len(asked), portfolio.OPENED_LOOKUPS)
+        self.assertEqual(sorted(got), ["M0-USD.P", "M2-USD.P", "M3-USD.P", "M4-USD.P"])
+        ticks = iter([0, 0, portfolio.OPENED_BUDGET_S + 1])
+        asked.clear()
+        portfolio.get_opened(fetch, positions, clock=lambda: next(ticks))
+        self.assertEqual(len(asked), 1)
 
 
 BOOK = ([(Decimal("99.9"), Decimal("50"))], [(Decimal("100.1"), Decimal("50"))])
@@ -218,12 +263,25 @@ class ReadTest(unittest.TestCase):
                          (close["freeUsd"], [p["valueUsd"] for p in close["positions"]]))
         self.assertEqual((close["moves"], [s["key"] for s in close["steps"]]),
                          ([], ["cancel_orders", "close_positions", "withdraw"]))
+        self.assertEqual((data["chain"], data["positions"][0]["openedAt"]), ("ethereum", None))
         row = close["positions"][0]
         self.assertEqual((row["key"], row["size"], row["fairPrice"], row["fairSource"], row["closePrice"],
                           row["entryPrice"], row["expiresAt"], row["closable"]),
                          ("NVDA-USD.P", -3.0, 99.2, "mark", 100.1, 100.0, None, True))
         self.assertEqual([o["key"] for o in close["orders"]], ["o1", "o1"])
         self.assertNotIn("closeOut", self.run_main(LIVE, api, ["balances", "--address", WALLET])[0])
+
+    def test_a_done_read_dates_each_position_from_its_fills(self):
+        fills = [fill("sell", "3", "2026-12-11T03:04:05Z"), fill("buy", "3", "2026-12-01T00:00:00Z")]
+        api = {"/v1/perps/balance": BALANCE, "/v1/perps/positions": [POSITION], "/v1/perps/orders": [],
+               "/v1/account": {}, "/v1/perps/fills": fills}
+        got, http = self.run_main(LIVE, api)
+        self.assertEqual(got["data"]["positions"][0]["openedAt"], "2026-12-11T03:04:05Z")
+        self.assertIn("/v1/perps/fills?market=NVDA-USD.P&limit=100", [p for p, _ in http.seen])
+        self.assertNotIn("_fetch", got["closeOut"])
+        api["/v1/perps/fills"] = ondo.ApiError("x", "y", 429)
+        got, _ = self.run_main(LIVE, api)
+        self.assertEqual((got["status"], got["data"]["positions"][0]["openedAt"]), ("done", None))
 
     def test_a_missing_mark_falls_back_to_the_mid_and_a_thin_book_is_not_closable(self):
         api = {"/v1/perps/balance": BALANCE, "/v1/perps/positions": [{**POSITION, "markPrice": None}],
