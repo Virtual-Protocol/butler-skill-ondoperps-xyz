@@ -2,6 +2,23 @@
 
 ## 0.5.0
 
+Copy trading (`metadata.butler.copy`, `references/copy.md`). The platform's flag keeps it off
+until it is turned on there.
+
+- A leader's duty: a confirmed fill carries a `copy` report and rings `bevo-copy doorbell`.
+  `ready` says `bevo-copy ready` once per duty version with $10 free. Neither runs in a chat,
+  a copy or the verifier, and an image without `bevo-copy` is skipped silently.
+- A copy: `copy-setup` signs in, adds the withdrawal address and deposits, one step per run, under
+  a budget. `copy` places one IOC order on the API key with no card, sized from the action's
+  fraction at the leader's leverage, and keeps its price within 1% of the leader's fill and of
+  Ondo's mid price.
+- The verifier: `copy-watch` reads the account and its fills on a read-only key, and `copy-grant`
+  makes that key: no scopes, so it reads and can do nothing else.
+- `venue.py withdraw` under a copy Stop's key (`copyexit:<stopId>`) labels its orders with the label
+  the platform sanctions the exit by, and run with the key alone (an older copy program) answers
+  `ok` and `holdUntil: null` too.
+- A copy duty (`BEVO_COPY_SKILLS`) never rings as a leader, and its
+  setup bridge names no wallet: the platform runs it only from the wallet it picks, the copy's own.
 - **Each duty template says what it needs to start.** `recipe.json` carries `startAmount`, the
   figure the Start card proposes: `ondo-delta-neutral` and `ondo-coin-hedge` 2.2 × `MARGIN_USD`,
   `ondo-trade` `DEPOSIT_USD`, or 1.03 × `MARGIN_USD` without it. Before, only the README said it, so

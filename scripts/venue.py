@@ -405,10 +405,16 @@ def _memory_vault(real):
     return vault
 
 
+# A copy Stop's key: its orders' labels start with the label the platform sanctions the exit by
+# (`cp-` and the first 20 hex of the key's sha256), so the verifier knows them for the exit's.
+COPY_EXIT_PREFIX = "copyexit:"
+
+
 def _label(key, stamp, part, n=1):
     if key is None:
         return f"teardown-{stamp}-{part}"
-    label = f"{key}-{part}-{n}"
+    base = "cp-" + hashlib.sha256(key.encode()).hexdigest()[:20] if key.startswith(COPY_EXIT_PREFIX) else key
+    label = f"{base}-{part}-{n}"
     if len(label) > LABEL_MAX:
         label = f"{hashlib.sha256(key.encode()).hexdigest()[:24]}-{part}-{n}"
     return label[:LABEL_MAX]
@@ -617,6 +623,9 @@ def _args(argv):
     # The Butler asks about a duty's Solana wallet too; Ondo has no account for one.
     if address and re.fullmatch(r"[1-9A-HJ-NP-Za-km-z]{32,44}", address):
         return cmd, None, mode == "--all", key
+    if cmd == "withdraw" and key is not None and address is None and mode is None:
+        # An older copy program runs the exit with its key alone: the pinned wallet, everything.
+        address, mode = os.environ.get("BEVO_SIGNER_ADDRESS"), "--all"
     if not address or not re.fullmatch(r"0x[0-9a-fA-F]{40}", address):
         raise ondo.Refused("--address is the wallet's 0x or Solana address")
     if cmd == "withdraw" and mode is None:
@@ -630,11 +639,17 @@ def _args(argv):
 def main(argv):
     cmd = argv[0] if argv else ""
     try:
+        legacy = "--idempotency-key" in argv and "--address" not in argv
         cmd, address, everything, key = _args(argv)
         if address is None:
             out = _empty() if cmd == "precheck" else done_nothing(everything)
         else:
             out = precheck(address) if cmd == "precheck" else withdraw(address, everything, key=key)
+        if cmd == "withdraw" and address and key and key.startswith(COPY_EXIT_PREFIX) and out.get("empty"):
+            # The copy's next setup leaves the withdrawal coming home in the wallet alone.
+            ondo._write_private(os.path.join(ondo.HOME, "copy-exited-%s.json" % address.lower()), {"at": time.time()})
+        if legacy and cmd == "withdraw":
+            out = {"ok": True, **out, "holdUntil": None}
     except Exception as e:
         if cmd != "precheck":
             # Not the contract's shape on purpose: the Butler then treats the venue as not emptied.
