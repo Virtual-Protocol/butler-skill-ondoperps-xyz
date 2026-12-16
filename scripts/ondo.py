@@ -19,6 +19,7 @@ Exit 0: done, one JSON object on stdout. Exit 1: refused or unreachable, one lin
 """
 
 import argparse
+import datetime
 import fcntl
 import hashlib
 import hmac
@@ -70,6 +71,7 @@ KEYS_PERSIST = True
 TRANSFER_SCOPES = ["trade", "transfer"]
 # Ondo's sign-in challenge is good for five minutes; a card approved later needs a new one.
 CHALLENGE_TTL = 270
+EXPIRY_MARGIN = 15
 # Ondo signs every wallet in on Ethereum mainnet, whichever chain the money moves on.
 LOGIN_CHAIN = "1"
 TERMS_VERSION = 1
@@ -666,6 +668,19 @@ def _challenge(owner):
     return {"id": ch["id"], "message": message, "at": time.time()}
 
 
+def _expires_in(message):
+    for line in message.split("\n"):
+        if line.startswith("Expiration Time: "):
+            try:
+                at = datetime.datetime.fromisoformat(line[len("Expiration Time: "):].strip().replace("Z", "+00:00"))
+            except ValueError:
+                return None
+            if at.tzinfo is None:
+                return None
+            return at.timestamp() - time.time()
+    return None
+
+
 def login(owner, accept_terms):
     """Sign the wallet in to Ondo. The wallet signs Ondo's sign-in: on a card the owner
     approves (run again after they do), or at once in a duty whose wallet signs by itself."""
@@ -675,6 +690,11 @@ def login(owner, accept_terms):
                       "Privacy Policy: ask the owner, then run `login --accept-terms`")
     pending = _read_json(LOGIN_PENDING_FILE)
     fresh = not pending or pending.get("owner") != owner or time.time() - pending["at"] > CHALLENGE_TTL
+    if fresh and pending and pending.get("owner") == owner and (_expires_in(pending["message"]) or 0) > EXPIRY_MARGIN:
+        try:
+            fresh = not _outcome(pending["key"])
+        except Refused:
+            pass
     if fresh:
         ch = _challenge(owner)
         pending = {**ch, "owner": owner, "key": f"ondo-login-{secrets.token_hex(6)}", "file": _message_file(ch["message"])}
@@ -2586,6 +2606,7 @@ BALANCE_ACTIONS = ("open", "close", "cancel", "stops", "withdraw", "open-batch",
 
 READY_CREDIT_WAIT_S = 90 * 60
 READY_DEPOSIT_OVER = Decimal("1.03")
+MIN_MOVE_USD = Decimal(2)
 BRIDGE_SILENT_MAX = 3
 # An acp send the wallet could not cover yet files nothing: a later try is a new key.
 READY_WAIT_CODES = ("pocket_pending", "pocket_empty", "wallet_short", "INSUFFICIENT_FUNDS")
@@ -2710,7 +2731,7 @@ def ready(owner, need, deposit, key, accept_terms=False):
         return {"status": "crediting", **out}
 
     amount = (_positive(deposit, "--deposit") if deposit is not None
-              else max(_ceil((need_usd - available) * READY_DEPOSIT_OVER, Decimal("0.01")), Decimal(1)))
+              else max(_ceil((need_usd - available) * READY_DEPOSIT_OVER, Decimal("0.01")), MIN_MOVE_USD))
     wallet = _duty_wallet(owner)
     if wallet is not None:
         return _deposit_from_duty_wallet(owner, key, amount, wallet, mine, save, out)
@@ -2844,9 +2865,9 @@ def _deposit_from_duty_wallet(owner, key, amount, wallet, mine, save, out):
     if bridge:
         return {"status": "bridging", **out}  # bridged: its USDC is still on its way to Ethereum
     base = _usdc_on(wallet, 8453)
-    if base < 1:
+    if base < MIN_MOVE_USD:
         return {"status": "waiting_funds", **out}  # the funding card's USDC has not landed yet
-    move = min(amount, base)
+    move = min(max(amount, MIN_MOVE_USD), base)
     bridge_key = _money_key(owner, key, "bridge", attempt)
     # `--wallet`: with none, acp trade spends from whichever wallet it takes as active, which need not
     # be this one, where the funding card's USDC sits. The send to Ondo below names it the same way.
