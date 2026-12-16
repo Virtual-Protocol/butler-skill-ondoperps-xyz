@@ -15,10 +15,10 @@ until it is turned on there.
 - The verifier: `copy-watch` reads the account and its fills on a read-only key, and `copy-grant`
   makes that key: no scopes, so it reads and can do nothing else.
 - `venue.py withdraw` under a copy Stop's key (`copyexit:<stopId>`) labels its orders with the label
-  bevo-server sanctions the exit by, and run with the key alone (an older copy program) answers
+  the platform sanctions the exit by, and run with the key alone (an older copy program) answers
   `ok` and `holdUntil: null` too.
 - A copy duty (`BEVO_COPY_SKILLS`) never rings as a leader, and its
-  setup bridge names no wallet: bevo-server runs it only from the wallet it picks, the copy's own.
+  setup bridge names no wallet: the platform runs it only from the wallet it picks, the copy's own.
 
 ## 0.4.0
 

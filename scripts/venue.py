@@ -405,7 +405,7 @@ def _memory_vault(real):
     return vault
 
 
-# A copy Stop's key: its orders' labels start with the label bevo-server sanctions the exit by
+# A copy Stop's key: its orders' labels start with the label the platform sanctions the exit by
 # (`cp-` and the first 20 hex of the key's sha256), so the verifier knows them for the exit's.
 COPY_EXIT_PREFIX = "copyexit:"
 

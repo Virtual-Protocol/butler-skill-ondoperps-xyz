@@ -107,7 +107,7 @@ def ms_of(value):
 
 
 def label_of(key):
-    """The order label a copy's key sanctions (bevo-server's `shortLabel`): Ondo's client order id."""
+    """The order label a copy's key sanctions (the platform's short label): Ondo's client order id."""
     return "cp-" + hashlib.sha256(key.encode()).hexdigest()[:20]
 
 

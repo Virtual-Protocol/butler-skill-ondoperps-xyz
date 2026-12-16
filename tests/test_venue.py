@@ -640,7 +640,7 @@ class IdempotencyKeyTest(VenueTest):
         self.assertEqual(self.keyed("--all", key="a" * 96)[0], 0)
 
     def label(self, part, n):
-        # A copy Stop's labels start with the exit label bevo-server sanctions: `cp-` + sha256(key)[:20].
+        # A copy Stop's labels start with the exit label the platform sanctions: `cp-` + sha256(key)[:20].
         base = "cp-" + hashlib.sha256(self.KEY.encode()).hexdigest()[:20]
         return ondo._client_id(f"{base}-{part}-{n}")
 

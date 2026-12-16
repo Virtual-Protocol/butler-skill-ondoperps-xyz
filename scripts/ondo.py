@@ -2942,7 +2942,7 @@ def _deposit_from_duty_wallet(owner, key, amount, wallet, mine, save, out):
     bridge_key = _money_key(owner, key, "bridge", attempt)
     # `--wallet`: with none, acp trade spends from whichever wallet it takes as active, which need not
     # be this one, where the funding card's USDC sits. The send to Ondo below names it the same way.
-    # A copy duty names no wallet: bevo-server runs a copy's setup bridge only from the wallet it picks,
+    # A copy duty names no wallet: the platform runs a copy's setup bridge only from the wallet it picks,
     # the copy's own (409 copy_trade_unkeyed otherwise).
     pick = [] if copy_duty() or COPYING else ["--wallet", str(wallet["walletId"])]
     got = _butler(["acp", "trade", "--token-in", "usdc", "--amount-in", _text(move), "--token-out", "usdc",

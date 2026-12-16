@@ -214,7 +214,7 @@ class SetupTest(CopyTest):
         self.assertEqual(len(self.butler.trades), 1)
         bridge = self.butler.trades[0]
         self.assertEqual(bridge[bridge.index("--amount-in") + 1], "50")
-        # bevo-server runs a copy's setup bridge only when it names no wallet: it picks the copy's own.
+        # The platform runs a copy's setup bridge only when it names no wallet: it picks the copy's own.
         self.assertNotIn("--wallet", bridge)
         self.wallet(base="0", eth="49.5")
         self.setup()
