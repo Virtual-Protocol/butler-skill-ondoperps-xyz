@@ -1039,16 +1039,24 @@ def _explain_missing_liquidation(rows, equity):
                                     if covered else "Ondo gives no liquidation price for it right now")
 
 
-def account(owner):
+def _readable(owner):
+    """`key_status` once the account can be read, and the answer to give instead when it cannot."""
     status = key_status(owner)
     if status["action"] == "login":
         # Nothing can be read until the wallet signs in again, so the read asks for it at once.
         signed = login(owner, accept_terms=False)
         if not signed.get("done"):
-            return {"exists": True, "unreadable": True, "login": status, **signed}
+            return status, {"exists": True, "unreadable": True, "login": status, **signed}
         status = key_status(owner)
     if status["action"] != "ready":
-        return {"exists": False, "login": status}
+        return status, {"exists": False, "login": status}
+    return status, None
+
+
+def account(owner):
+    status, instead = _readable(owner)
+    if instead:
+        return instead
     acct = call(owner, "GET", "/v1/account")
     bal = call(owner, "GET", "/v1/perps/balance")
     positions = _positions(owner)
@@ -1071,6 +1079,42 @@ def account(owner):
             "withdrawalFeeUsd": _f(acct.get("withdrawalFeeUSD")),
             "positions": rows,
             "openOrders": [_order_row(o) for o in orders]}
+
+
+# Ondo lists no seasons: it refuses any other number with `bad_query_param` (2026-12-16). Each read
+# also asks for the next number, so a new season shows without a release.
+POINTS_SEASONS_KNOWN = 2
+POINTS_SEASONS_MAX = 10
+POINTS_FIELDS = (("totalPoints", "total"), ("volumePoints", "volume"), ("oiPoints", "openInterest"),
+                 ("tradingPoints", "trading"), ("referralPoints", "referral"), ("bonusPoints", "bonus"),
+                 ("marketBoostPoints", "marketBoost"), ("alphaStratPoints", "alphaStrat"))
+
+
+def points(owner):
+    """The account's Ondo Points, season by season. Ondo answers without `?season` with season 1
+    (checked live, 2026-12-16), so each season is asked for by number."""
+    status, instead = _readable(owner)
+    if instead:
+        return instead
+    seasons, board_name = [], None
+    for n in range(1, POINTS_SEASONS_MAX + 1):
+        try:
+            row = call(owner, "GET", f"/v1/points/rank?season={n}") or {}
+        except ApiError as e:
+            if n > POINTS_SEASONS_KNOWN and e.code == "bad_query_param":
+                break
+            raise
+        board_name = board_name or row.get("username")
+        rank = row.get("rank")
+        updated = row.get("updatedUnix")
+        seasons.append({
+            "season": n, "current": False,
+            "rank": rank if isinstance(rank, int) and rank > 0 else None,
+            "points": {name: _f(row[field]) for field, name in POINTS_FIELDS if field in row},
+            "updatedAt": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(updated)) if isinstance(updated, (int, float))
+            else None})
+    seasons[-1]["current"] = True
+    return {"exists": True, "login": status, "boardName": board_name, "seasons": seasons}
 
 
 # ---- quotes ---------------------------------------------------------------------
@@ -3314,7 +3358,7 @@ def main(argv):
         s.add_argument("--owner", help="the wallet in play; read from `bevo-wallet signer` when left out")
         return s
 
-    for name in ("status", "account", "deposits", "withdrawals"):
+    for name in ("status", "account", "points", "deposits", "withdrawals"):
         owned(name)
     wd = owned("wait-deposit")
     wd.add_argument("--amount", required=True, help="the dollars sent, as in the deposit card")
@@ -3441,6 +3485,8 @@ def _run(a, owner):
         return confirm(owner, a.key, a.signature)
     if a.cmd == "account":
         return account(owner)
+    if a.cmd == "points":
+        return points(owner)
     if a.cmd == "quote":
         return quote(owner, a.market, a.side, a.usd, a.margin, a.leverage, a.limit, a.stop_loss, a.take_profit, a.slippage,
                      a.size)

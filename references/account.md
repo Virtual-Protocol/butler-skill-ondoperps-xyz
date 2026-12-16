@@ -152,6 +152,29 @@ Every figure from this turn's `account`, in this order:
 
 With no positions, the account line alone. With several, one line each.
 
+## Points
+
+`points` reads the account's Ondo Points, one entry in `seasons` per season, the `current` one last.
+
+| Field | Means |
+| --- | --- |
+| `rank` | the account's place on Ondo's points board that season; `null` when it is not on the board |
+| `points.total` | that season's points |
+| `points.volume`, `points.openInterest` | season 2's two parts: from trading volume, and from positions held |
+| `points.trading`, `points.referral`, `points.bonus`, ... | the rest of Ondo's breakdown; say only the ones above zero |
+| `updatedAt` | when Ondo last refreshed the board |
+| `boardName` | the name the account shows under on Ondo's public points board |
+
+- Points are a score, not money: nothing reaches the wallet when they are earned. Never give
+  them a dollar value or guess at a payout.
+- Ondo adds each week's points at the end of the week, so trades this week are not in them yet.
+- Season 1 is over. Its rewards are claimed on the Ondo Foundation's site (ondo.foundation);
+  Butler cannot claim them.
+- The weekly USDC rewards are not points: Ondo pays them into the account's balance (`account`).
+
+> Season 2: 1,250 Ondo Points (1,150 from volume, 50 from open positions), rank 812.
+> Ondo adds this week's at the week's end. Season 1: none.
+
 ## Say to the owner
 
 - *"One approval: it sends $50 of your USDC to your Ondo account. The card shows Ondo's

@@ -14,6 +14,7 @@ Only when your owner names **Ondo** (ondoperps.xyz), or wants a market
 Run the ask's first command at once. Read a reference only when a step names it.
 
 - **Look** - "my Ondo balance", "my positions": `account`, reply as `references/account.md` shows.
+- **Points** - "my Ondo points", "my rank": `points`, reply as `references/account.md` Points shows.
 - **What trades** - "what's on Ondo?", "is gold open?":
   `markets [--kind|--search]` or `market --market <TICKER>`; never from memory.
 - **Fund** - "put $50 into Ondo": `deposit-plan` (step 3).
@@ -179,7 +180,7 @@ Every Ondo duty first asks: "Are you outside the U.S. and other places Ondo proh
 the duty's wallet accept Ondo's terms for you?" Only a plain yes (or an ask saying both) files
 it.
 
-"What duties can I use?", Ondo points or rewards: `recipe_search` for
+"What duties can I use?", how to earn Ondo points or rewards: `recipe_search` for
 Ondo's templates and offer what it finds (`duty_list` is only the owner's filed duties). Each
 template, when `recipe_search` finds it:
 
