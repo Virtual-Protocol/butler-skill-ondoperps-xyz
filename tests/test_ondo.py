@@ -733,6 +733,20 @@ class ForDutiesTest(OndoTest):
         self.assertEqual([self.ready(deposit="25")["status"] for _ in range(2)], ["bridging", "bridging"])
         self.assertEqual(self.ready(deposit="25")["status"], "deposit_failed")
 
+    def test_a_small_need_bridges_at_least_the_two_dollar_minimum(self):
+        # Staging, 2026-12-16: a $1.50 margin bridged $1.56 and the bridge refused it under $2.
+        self.broke()
+        self.duty_wallet(base="50")
+        self.assertEqual(self.ready(need="1.5")["status"], "bridging")
+        trade = self.butler.trades[0]
+        self.assertEqual(trade[trade.index("--amount-in") + 1], "2")
+
+    def test_a_duty_wallet_under_the_two_dollar_minimum_waits(self):
+        self.broke()
+        self.duty_wallet(base="1.8")
+        self.assertEqual(self.ready(need="1.5")["status"], "waiting_funds")
+        self.assertEqual(self.butler.trades, [])
+
     def test_a_duty_wallet_already_on_ethereum_sends_without_bridging(self):
         self.broke()
         self.duty_wallet(eth="30")
